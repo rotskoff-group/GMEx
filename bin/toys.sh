@@ -13,4 +13,5 @@
 
 python3 scripts/preprocess/toys.py
 python3 scripts/train/toys.py
-python3 scripts/postprocess/toys.py
+python3 scripts/postprocess/toys_schematic.py
+python3 scripts/postprocess/toys_adversarial.py

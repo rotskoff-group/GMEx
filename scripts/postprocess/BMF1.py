@@ -9,18 +9,27 @@ This script takes about 30 s to run.
 """
 
 ### IMPORTS ###
-import fnmatch
 import json
-import os
-from pathlib import Path
+from dataclasses import dataclass
 
 import lightning as L
 import numpy as np
 import pandas as pd
 import torch
 from matplotlib import pyplot as plt
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.transforms import Bbox
 from scipy.stats import norm
+from utils import (
+    apply_plot_style,
+    artist_bbox_in_figure,
+    bbox_center,
+    matching_paths,
+    style_axes,
+)
 
 from gmex.markov_process import MarkovChain
 from gmex.utils import (
@@ -82,30 +91,528 @@ def _get_even_odd_mean_dwells(
     )
 
 
-def _get_bootstrap_fns(template: str, bootstrap_dir: Path):
-    """Get filenames in BOOTSTRAP_DIR that match template."""
-    return sorted(
-        bootstrap_dir / name
-        for name in os.listdir(bootstrap_dir)
-        if fnmatch.fnmatch(name, template)
+@dataclass
+class _FigureAxes:
+    """Axes for structural, trajectory, propagator, and dwell-time panels.
+
+    Attributes
+    ----------
+    structure : matplotlib.axes.Axes
+        Structural illustration and its labels.
+    ATPgS_trace, ATP_trace : matplotlib.axes.Axes
+        Example accumulated-angle trajectories.
+    ATPgS_histogram, ATP_histogram : matplotlib.axes.Axes
+        Angle histograms for even and odd macrostates.
+    ATPgS_propagator, ATP_propagator : matplotlib.axes.Axes
+        Time-local propagator estimates.
+    ATPgS_dwell, ATP_dwell : matplotlib.axes.Axes
+        Mean dwell-time comparisons.
+    """
+
+    structure: Axes
+    ATPgS_trace: Axes
+    ATPgS_histogram: Axes
+    ATP_trace: Axes
+    ATP_histogram: Axes
+    ATPgS_propagator: Axes
+    ATP_propagator: Axes
+    ATPgS_dwell: Axes
+    ATP_dwell: Axes
+
+
+def _create_axes(fig: Figure) -> _FigureAxes:
+    """Create and size the nine BMF1 figure axes.
+
+    Parameter
+    ---------
+    fig : matplotlib.figure.Figure
+        Figure to populate with axes.
+
+    Returns
+    -------
+    _FigureAxes
+        Named axes in their initial figure layout.
+    """
+    outer = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[1, 2.2])
+    top = outer[0].subgridspec(
+        1, 5, width_ratios=[2.0, 0.85, 0.65, 0.85, 0.65], wspace=0.0
     )
+    structure = fig.add_subplot(top[0, 0])
+    ATPgS_trace = fig.add_subplot(top[0, 1])
+    ATPgS_histogram = fig.add_subplot(top[0, 2], sharey=ATPgS_trace)
+    ATP_trace = fig.add_subplot(top[0, 3], sharey=ATPgS_trace)
+    ATP_histogram = fig.add_subplot(top[0, 4], sharey=ATPgS_trace)
+
+    bottom = outer[1].subgridspec(1, 2, width_ratios=[1, 2], wspace=0.32)
+    propagators = bottom[0, 0].subgridspec(2, 1, hspace=0.22)
+    dwells = bottom[0, 1].subgridspec(1, 2, wspace=0.48)
+    ATPgS_propagator = fig.add_subplot(propagators[0, 0])
+    ATP_propagator = fig.add_subplot(propagators[1, 0])
+    ATPgS_dwell = fig.add_subplot(dwells[0, 0])
+    ATP_dwell = fig.add_subplot(dwells[0, 1])
+
+    style_axes(fig.axes)
+    fig.subplots_adjust(left=0.09, top=0.9, hspace=0.5)
+    propagator_left_extension = 0.015
+    for ax in (ATPgS_propagator, ATP_propagator):
+        bounds = ax.get_position()
+        ax.set_position(
+            (
+                bounds.x0 - propagator_left_extension,
+                bounds.y0,
+                bounds.width + propagator_left_extension,
+                bounds.height,
+            )
+        )
+    structure.axis("off")
+    return _FigureAxes(
+        structure,
+        ATPgS_trace,
+        ATPgS_histogram,
+        ATP_trace,
+        ATP_histogram,
+        ATPgS_propagator,
+        ATP_propagator,
+        ATPgS_dwell,
+        ATP_dwell,
+    )
+
+
+def _plot_trace_and_histogram(
+    trace_ax: Axes,
+    histogram_ax: Axes,
+    data: pd.DataFrame,
+    dt: float,
+    start_frame: int,
+    end_frame: int,
+    condition: str,
+    odd_color: str,
+) -> None:
+    """Draw one condition's angle trace and state-resolved histogram.
+
+    Parameters
+    ----------
+    trace_ax, histogram_ax : matplotlib.axes.Axes
+        Axes for the example trajectory and full angle histogram.
+    data : pandas.DataFrame
+        Prepared angles, accumulated angles, and macrostate assignments.
+    dt : float
+        Time between recorded frames in milliseconds.
+    start_frame, end_frame : int
+        Inclusive frame interval for the example trajectory.
+    condition : str
+        Condition label drawn inside the trace panel.
+    odd_color : str
+        Histogram color for odd-numbered macrostates.
+    """
+    n_frames = end_frame - start_frame + 1
+    angle_offset = data["Angle"][start_frame] - data["Accum"][start_frame]
+    trace_ax.plot(
+        dt * np.arange(n_frames),
+        data["Accum"][start_frame - 1 : end_frame] + angle_offset,
+        "k",
+    )
+    trace_ax.set_xlabel("Time (ms)", fontsize=8)
+    trace_ax.text(
+        0.9,
+        0.05,
+        condition,
+        transform=trace_ax.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+    )
+    bin_edges = [i * 2.5 for i in range(145)]
+    for parity, color in ((0, "C6"), (1, odd_color)):
+        histogram_ax.hist(
+            data.loc[data["State"] % 2 == parity, "Angle"],
+            bins=bin_edges,
+            orientation="horizontal",
+            color=color,
+        )
+    histogram_ax.set_xlabel(r"Frames $N$", fontsize=8)
+
+
+def _plot_propagators(
+    ax: Axes,
+    Gs: torch.Tensor,
+    dt: float,
+    cutoff: int,
+    condition: str,
+    cutoff_label: str | None = None,
+) -> Line2D:
+    """Draw time-local propagator entries and their truncation cutoff.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Panel for the propagator curves.
+    Gs : torch.Tensor
+        Estimated time-local propagators, including lag zero.
+    dt : float
+        Time between recorded frames in milliseconds.
+    cutoff : int
+        Truncation lag in recorded frames.
+    condition : str
+        Condition label drawn inside the panel.
+    cutoff_label : str or None, optional
+        Legend label for the cutoff line.
+
+    Returns
+    -------
+    matplotlib.lines.Line2D
+        Cutoff line for the shared figure legend.
+    """
+    lags = np.arange(1, Gs.shape[0]) * dt
+    ax.plot(lags, Gs.reshape(Gs.shape[0], -1)[1:].cpu(), linewidth=0.5, color="C0")
+    ax.set_xlim(lags[0], lags[-1])
+    ax.set_ylim(0, 1)
+    ax.set_yticks(np.arange(6) * 0.2)
+    ax.set_ylabel(r"$\hat{G}^{(n)}_{ij}$", fontsize=8)
+    cutoff_line = ax.axvline(
+        x=cutoff * dt,
+        linestyle="--",
+        label=cutoff_label,
+        color="k",
+        linewidth=0.5,
+    )
+    ax.text(
+        0.95,
+        0.5,
+        condition,
+        transform=ax.transAxes,
+        ha="right",
+        va="center",
+        fontsize=8,
+    )
+    return cutoff_line
+
+
+def _add_annotations(fig: Figure, axes: _FigureAxes, cutoff_line: Line2D) -> None:
+    """Place shared labels, legends, and panel letters from final axes bounds.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Figure with all panel contents drawn.
+    axes : _FigureAxes
+        Named axes whose dwell panels already have their box aspects set.
+    cutoff_line : matplotlib.lines.Line2D
+        Propagator cutoff line to include in the shared legend.
+    """
+    trace_axes = (
+        axes.ATPgS_trace,
+        axes.ATPgS_histogram,
+        axes.ATP_trace,
+        axes.ATP_histogram,
+    )
+    trace_bounds = Bbox.union([ax.get_position() for ax in trace_axes])
+    structure_bounds = axes.structure.get_position()
+    trace_legend_y = trace_bounds.y1 + 0.025
+    panel_a_x = structure_bounds.x0 - 0.3 * structure_bounds.width
+    rotor_y = (trace_legend_y - structure_bounds.y0) / structure_bounds.height
+    for ax in trace_axes:
+        ax.xaxis.set_label_coords(0.5, -0.2)
+    propagator_bounds = axes.ATPgS_propagator.get_position()
+    propagator_ylabel_x = (panel_a_x - propagator_bounds.x0) / propagator_bounds.width
+    for ax in (axes.ATPgS_propagator, axes.ATP_propagator):
+        ax.yaxis.set_label_coords(propagator_ylabel_x, 0.5)
+        ax.yaxis.label.set_verticalalignment("top")
+
+    axes.structure.text(
+        0.5,
+        rotor_y,
+        r"Subunit $\gamma$",
+        transform=axes.structure.transAxes,
+        color="#B8860B",
+        ha="right",
+        va="center",
+        fontsize=8,
+    )
+    fig.legend(
+        handles=[
+            Patch(facecolor="C6", edgecolor="none", label="Catalytic"),
+            Patch(facecolor="C5", edgecolor="none", label="Binding"),
+            Patch(facecolor="darkolivegreen", edgecolor="none", label="Short"),
+        ],
+        loc="center",
+        bbox_to_anchor=(bbox_center(trace_bounds)[0], trace_legend_y),
+        ncol=3,
+        fontsize=8,
+        frameon=False,
+        handlelength=0.75,
+        columnspacing=1.0,
+    )
+
+    # get_position applies each dwell panel's box aspect before measuring it.
+    dwell_bounds = Bbox.union(
+        [axes.ATPgS_dwell.get_position(), axes.ATP_dwell.get_position()]
+    )
+    propagator_bounds = Bbox.union(
+        [axes.ATPgS_propagator.get_position(), axes.ATP_propagator.get_position()]
+    )
+    lower_legend_top_y = dwell_bounds.y1 + 0.08
+    fig.legend(
+        handles=[cutoff_line],
+        labels=["Cutoff"],
+        loc="upper center",
+        bbox_to_anchor=(bbox_center(propagator_bounds)[0], lower_legend_top_y - 0.017),
+        fontsize=8,
+        frameon=False,
+        handlelength=1.5,
+    )
+    dwell_handles, dwell_labels = axes.ATPgS_dwell.get_legend_handles_labels()
+    dwell_legend_items = dict(zip(dwell_labels, dwell_handles))
+    dwell_labels = [
+        "Infeasible region",
+        "MSM (0.95 CI)",
+        "CPD (0.95 CI)",
+        "GME (0.95 CI)",
+    ]
+    dwell_legend = fig.legend(
+        handles=[dwell_legend_items[label] for label in dwell_labels],
+        labels=dwell_labels,
+        loc="upper center",
+        bbox_to_anchor=(bbox_center(dwell_bounds)[0], lower_legend_top_y),
+        ncol=2,
+        fontsize=8,
+        frameon=False,
+        handlelength=1.0,
+        columnspacing=1.0,
+    )
+    axes.structure.text(
+        -0.3,
+        rotor_y,
+        "(a)",
+        transform=axes.structure.transAxes,
+        ha="left",
+        va="center",
+        fontsize=8,
+    )
+
+    # Render once to measure the angle label and first row of legend text.
+    fig.draw_without_rendering()
+    panel_b_x = artist_bbox_in_figure(fig, axes.ATPgS_trace.yaxis.label).x0 - 0.005
+    dwell_legend_first_row_y = max(
+        bbox_center(artist_bbox_in_figure(fig, text))[1]
+        for text in dwell_legend.get_texts()
+    )
+    for label, x, y in (
+        ("(b)", panel_b_x, trace_legend_y),
+        ("(c)", panel_a_x, dwell_legend_first_row_y),
+        ("(d)", panel_b_x, dwell_legend_first_row_y),
+    ):
+        fig.text(x, y, label, ha="left", va="center", fontsize=8)
+
+
+def make_figure(
+    df_ATPgS: pd.DataFrame,
+    df_ATP: pd.DataFrame,
+    dt_ATPgS: float,
+    dt_ATP: float,
+    Gs_ATPgS: torch.Tensor,
+    Gs_ATP: torch.Tensor,
+    dwells: dict[str, float],
+) -> Figure:
+    """Draw the BMF1 figure from prepared trajectories and model summaries.
+
+    Parameters
+    ----------
+    df_ATPgS, df_ATP : pandas.DataFrame
+        Prepared trajectory data for the two experimental conditions.
+    dt_ATPgS, dt_ATP : float
+        Time between recorded frames in milliseconds for each condition.
+    Gs_ATPgS, Gs_ATP : torch.Tensor
+        Estimated time-local propagators, including lag zero.
+    dwells : dict[str, float]
+        Mean dwell estimates and confidence-interval error widths.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        Figure with its final panel layout and annotations.
+    """
+    fig = plt.figure(figsize=(6, 6.5))
+    axes = _create_axes(fig)
+
+    ATPgS_start_frame, ATPgS_end_frame = 3354, 3474
+    _plot_trace_and_histogram(
+        axes.ATPgS_trace,
+        axes.ATPgS_histogram,
+        df_ATPgS,
+        dt_ATPgS,
+        start_frame=ATPgS_start_frame,
+        end_frame=ATPgS_end_frame,
+        condition=r"ATP$\gamma$S",
+        odd_color="C5",
+    )
+    axes.ATPgS_trace.set_xlim(0, ATPgS_end_frame - ATPgS_start_frame)
+    axes.ATPgS_trace.set_xticks(np.arange(5) * 30)
+    axes.ATPgS_trace.set_ylabel(r"Imaged angle (rad)", fontsize=8)
+    axes.ATPgS_histogram.set_xlim(0, 175)
+    axes.ATPgS_histogram.set_xticks([50, 100])
+
+    _plot_trace_and_histogram(
+        axes.ATP_trace,
+        axes.ATP_histogram,
+        df_ATP,
+        dt_ATP,
+        start_frame=493,
+        end_frame=551,
+        condition="ATP",
+        odd_color="darkolivegreen",
+    )
+    axes.ATP_trace.set_xlim(0, 1.2)
+    axes.ATP_trace.set_xticks(np.arange(5) * 0.3)
+    axes.ATP_histogram.set_xlim(0, 750)
+    axes.ATP_histogram.set_xticks([300, 600])
+    for ax in (axes.ATPgS_histogram, axes.ATP_trace, axes.ATP_histogram):
+        ax.tick_params(labelleft=False)
+    for ax in (
+        axes.ATPgS_trace,
+        axes.ATPgS_histogram,
+        axes.ATP_trace,
+        axes.ATP_histogram,
+    ):
+        ax.set_ylim(0, 360)
+        ax.set_yticks(np.arange(4) * 120)
+        ax.set_yticklabels(["0", r"$\frac{2\pi}{3}$", r"$\frac{4\pi}{3}$", r"$2\pi$"])
+
+    cutoff_line = _plot_propagators(
+        axes.ATPgS_propagator,
+        Gs_ATPgS,
+        dt_ATPgS,
+        N_LAGS_TRUNC_ATPgS,
+        condition=r"ATP$\gamma$S",
+        cutoff_label="Cutoff",
+    )
+    axes.ATPgS_propagator.set_xticks(np.arange(6) * 3 + 1)
+    _plot_propagators(
+        axes.ATP_propagator, Gs_ATP, dt_ATP, N_LAGS_TRUNC_ATP, condition="ATP"
+    )
+    axes.ATP_propagator.set_xticks(np.arange(0, 4) * 0.1 + 0.05)
+    axes.ATP_propagator.set_xlabel(r"Lagtime $n\tau$ (ms)", fontsize=8)
+
+    ### panel (d) ###
+    max_feasible_dwell_ATPgS = np.ptp(df_ATPgS["Time"]) / np.ptp(df_ATPgS["Revo"]) / 3.0
+    axes.ATPgS_dwell.errorbar(
+        [dwells["ATPgS_cat_cpd"]],
+        [dwells["ATPgS_bind_cpd"]],
+        xerr=[dwells["ATPgS_cat_cpd_error"]],
+        yerr=[dwells["ATPgS_bind_cpd_error"]],
+        marker="o",
+        markerfacecolor="none",
+        capsize=3,
+        color="C2",
+        elinewidth=1.0,
+        label="CPD (0.95 CI)",
+    )
+    axes.ATPgS_dwell.errorbar(
+        [dwells["ATPgS_cat_msm"]],
+        [dwells["ATPgS_bind_msm"]],
+        xerr=[[dwells["ATPgS_cat_msm_lower"]], [dwells["ATPgS_cat_msm_upper"]]],
+        yerr=[[dwells["ATPgS_bind_msm_lower"]], [dwells["ATPgS_bind_msm_upper"]]],
+        marker="o",
+        markerfacecolor="none",
+        capsize=3,
+        color="C1",
+        elinewidth=1.0,
+        label="MSM (0.95 CI)",
+    )
+    axes.ATPgS_dwell.errorbar(
+        [dwells["ATPgS_cat_gme"]],
+        [dwells["ATPgS_bind_gme"]],
+        xerr=[[dwells["ATPgS_cat_gme_lower"]], [dwells["ATPgS_cat_gme_upper"]]],
+        yerr=[[dwells["ATPgS_bind_gme_lower"]], [dwells["ATPgS_bind_gme_upper"]]],
+        marker="o",
+        markerfacecolor="none",
+        capsize=3,
+        color="C0",
+        elinewidth=1.0,
+        label="GME (0.95 CI)",
+    )
+    axes.ATPgS_dwell.fill_between(
+        [0.0, max_feasible_dwell_ATPgS + 1.0],
+        [max_feasible_dwell_ATPgS, -1.0],
+        y2=100,
+        alpha=0.25,
+        color="k",
+        label="Infeasible region",
+    )
+    axes.ATPgS_dwell.set_xlim(0, 20)
+    axes.ATPgS_dwell.set_ylim(0, 50)
+    axes.ATPgS_dwell.set_xlabel("Mean catalytic dwell (ms)", fontsize=8)
+    axes.ATPgS_dwell.set_ylabel("Mean binding dwell (ms)", fontsize=8)
+    axes.ATPgS_dwell.set_box_aspect(5 / 2)
+    axes.ATPgS_dwell.set_anchor("S")
+    axes.ATPgS_dwell.text(
+        0.93,
+        0.02,
+        r"ATP$\gamma$S",
+        transform=axes.ATPgS_dwell.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+    )
+
+    max_feasible_dwell_ATP = np.ptp(df_ATP["Time"]) / np.ptp(df_ATP["Revo"]) / 3.0
+    axes.ATP_dwell.errorbar(
+        [dwells["ATP_short_msm"]],
+        [dwells["ATP_cat_msm"]],
+        xerr=[[dwells["ATP_short_msm_lower"]], [dwells["ATP_short_msm_upper"]]],
+        yerr=[[dwells["ATP_cat_msm_lower"]], [dwells["ATP_cat_msm_upper"]]],
+        marker="o",
+        markerfacecolor="none",
+        capsize=3,
+        color="C1",
+        elinewidth=1.0,
+        label="MSM (0.95 CI)",
+    )
+    axes.ATP_dwell.errorbar(
+        [dwells["ATP_short_gme"]],
+        [dwells["ATP_cat_gme"]],
+        xerr=[[dwells["ATP_short_gme_lower"]], [dwells["ATP_short_gme_upper"]]],
+        yerr=[[dwells["ATP_cat_gme_lower"]], [dwells["ATP_cat_gme_upper"]]],
+        marker="o",
+        markerfacecolor="none",
+        capsize=3,
+        color="C0",
+        elinewidth=1.0,
+        label="GME (0.95 CI)",
+    )
+    axes.ATP_dwell.fill_between(
+        [0.0, max_feasible_dwell_ATP + 1.0],
+        [max_feasible_dwell_ATP, -1.0],
+        y2=100,
+        alpha=0.25,
+        color="k",
+        label="Infeasible region",
+    )
+    axes.ATP_dwell.set_xlim(0, 0.2)
+    axes.ATP_dwell.set_ylim(0, 0.5)
+    axes.ATP_dwell.set_xlabel("Mean short dwell (ms)", fontsize=8)
+    axes.ATP_dwell.set_ylabel("Mean catalytic dwell (ms)", fontsize=8)
+    axes.ATP_dwell.set_box_aspect(5 / 2)
+    axes.ATP_dwell.set_anchor("S")
+    axes.ATP_dwell.text(
+        0.93,
+        0.02,
+        "ATP",
+        transform=axes.ATP_dwell.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+    )
+
+    _add_annotations(fig, axes, cutoff_line)
+    return fig
 
 
 if __name__ == "__main__":
     ### SETUP ###
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     L.seed_everything(SEED)
-    try:
-        plt.style.use("rotskoff")
-        plt.rcParams.update(
-            {
-                "text.usetex": True,
-                "font.family": "CMU",
-                "text.latex.preamble": r"\usepackage{amsfonts}",
-            }
-        )
-    except OSError:
-        pass
+    apply_plot_style()
 
     ### LOAD 1uM ATPgS EXPERIMENTAL DATA ###
     dt_ATPgS, _, _, states_ATPgS, _ = load_times_macrostates(
@@ -151,7 +658,7 @@ if __name__ == "__main__":
     dwells["ATP_short_msm"] = dwells_ATP_mean[3]
 
     ### 1uM ATPgS bootstrap confidence intervals ###
-    bootstrap_fns_ATPgS = _get_bootstrap_fns(BOOTSTRAP_GS_FN_ATPgS, BOOTSTRAP_DIR_ATPgS)
+    bootstrap_fns_ATPgS = matching_paths(BOOTSTRAP_DIR_ATPgS, BOOTSTRAP_GS_FN_ATPgS)
     print(f"{len(bootstrap_fns_ATPgS)} 1uM ATPgS bootstraps detected")
     bootstrap_dwell_buffer_ATPgS = np.empty(
         (len(bootstrap_fns_ATPgS), 4), dtype=np.float64
@@ -174,7 +681,7 @@ if __name__ == "__main__":
     dwells["ATPgS_bind_msm_upper"] = dwells_ATPgS_upper[3] - dwells["ATPgS_bind_msm"]
 
     ### 3mM ATP bootstrap confidence intervals ###
-    bootstrap_fns_ATP = _get_bootstrap_fns(BOOTSTRAP_GS_FN_ATP, BOOTSTRAP_DIR_ATP)
+    bootstrap_fns_ATP = matching_paths(BOOTSTRAP_DIR_ATP, BOOTSTRAP_GS_FN_ATP)
     print(f"{len(bootstrap_fns_ATP)} 3mM ATP bootstraps detected")
     bootstrap_dwell_buffer_ATP = np.empty((len(bootstrap_fns_ATP), 4), dtype=np.float64)
     for i in range(len(bootstrap_fns_ATP)):
@@ -194,479 +701,7 @@ if __name__ == "__main__":
     dwells["ATP_short_gme_upper"] = dwells_ATP_upper[2] - dwells["ATP_short_gme"]
     dwells["ATP_short_msm_upper"] = dwells_ATP_upper[3] - dwells["ATP_short_msm"]
 
-    ### PLOTTING ###
-    ### plot setup ###
-    fig = plt.figure(figsize=(6, 6.5))
-    outer = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[1, 2.2])
-
-    # row 1: text, ATPgS trace/histogram, ATP trace/histogram
-    gs_r1 = outer[0].subgridspec(
-        1, 5, width_ratios=[2.0, 0.85, 0.65, 0.85, 0.65], wspace=0.0
-    )
-    ax_r1_0 = fig.add_subplot(gs_r1[0, 0])
-    ax_r1_1 = fig.add_subplot(gs_r1[0, 1])
-    ax_r1_2 = fig.add_subplot(gs_r1[0, 2], sharey=ax_r1_1)
-    ax_r1_3 = fig.add_subplot(gs_r1[0, 3], sharey=ax_r1_1)
-    ax_r1_4 = fig.add_subplot(gs_r1[0, 4], sharey=ax_r1_1)
-
-    # row 2: stacked propagators and dwell-time comparisons
-    gs_r2 = outer[1].subgridspec(1, 2, width_ratios=[1, 2], wspace=0.32)
-    gs_r2_0 = gs_r2[0, 0].subgridspec(2, 1, hspace=0.22)
-    gs_r2_dwell = gs_r2[0, 1].subgridspec(1, 2, wspace=0.48)
-    ax_r2_0 = fig.add_subplot(gs_r2_0[0, 0])
-    ax_r2_1 = fig.add_subplot(gs_r2_0[1, 0])
-    ax_r2_2 = fig.add_subplot(gs_r2_dwell[0, 0])
-    ax_r2_3 = fig.add_subplot(gs_r2_dwell[0, 1])
-
-    axes = [
-        ax_r1_0,
-        ax_r1_1,
-        ax_r1_2,
-        ax_r1_3,
-        ax_r1_4,
-        ax_r2_0,
-        ax_r2_1,
-        ax_r2_2,
-        ax_r2_3,
-    ]
-    for a in axes:
-        a.tick_params(axis="both", which="both", labelsize=8)
-        for axis in ["right", "top", "left", "bottom"]:
-            a.spines[axis].set_linewidth(0.5)
-    fig.subplots_adjust(left=0.09, top=0.9, hspace=0.5)
-
-    r1_right_axes = [ax_r1_1, ax_r1_2, ax_r1_3, ax_r1_4]
-    r1_right_positions = [ax.get_position() for ax in r1_right_axes]
-    r1_legend_y = max(pos.y1 for pos in r1_right_positions) + 0.025
-    r1_xlabel_y = -0.2
-    r1_xlabel_fig_y = fig.transFigure.inverted().transform(
-        ax_r1_1.transAxes.transform((0, r1_xlabel_y))
-    )[1]
-    rotor_y = ax_r1_0.transAxes.inverted().transform(
-        fig.transFigure.transform((0, r1_legend_y))
-    )[1]
-    ring_y = ax_r1_0.transAxes.inverted().transform(
-        fig.transFigure.transform((0, r1_xlabel_fig_y))
-    )[1]
-    ring_x_fig = fig.transFigure.inverted().transform(
-        ax_r1_0.transAxes.transform((-0.3, ring_y))
-    )[0]
-    prop_left_extension = 0.015
-    for ax in [ax_r2_0, ax_r2_1]:
-        pos = ax.get_position()
-        ax.set_position(
-            (
-                pos.x0 - prop_left_extension,
-                pos.y0,
-                pos.width + prop_left_extension,
-                pos.height,
-            )
-        )
-    prop_ylabel_x = ax_r2_0.transAxes.inverted().transform(
-        fig.transFigure.transform((ring_x_fig, 0))
-    )[0]
-
-    ### panel (a) ###
-    ax_r1_0.axis("off")
-    rotor_text = ax_r1_0.text(
-        0.5,
-        rotor_y,
-        r"Subunit $\gamma$",
-        transform=ax_r1_0.transAxes,
-        color="#B8860B",
-        ha="right",
-        va="center",
-        fontsize=8,
-    )
-
-    ### panel (b) ###
-    ATPgS_start_frame = 3354
-    ATPgS_end_frame = 3474
-    ATPgS_n_frames_plotted = ATPgS_end_frame - ATPgS_start_frame + 1
-    ATPgS_plot_offset = (
-        df_ATPgS["Angle"][ATPgS_start_frame] - df_ATPgS["Accum"][ATPgS_start_frame]
-    )
-    ax_r1_1.plot(
-        dt_ATPgS * np.arange(ATPgS_n_frames_plotted),
-        df_ATPgS["Accum"][ATPgS_start_frame - 1 : ATPgS_end_frame] + ATPgS_plot_offset,
-        "k",
-    )
-    ax_r1_1.set_xlim(0, ATPgS_n_frames_plotted - 1)
-    ax_r1_1.set_ylim(0, 360)
-    ax_r1_1.set_xticks(np.arange(5) * 30)
-    ax_r1_1.set_yticks(np.arange(4) * 120)
-    ax_r1_1.set_xlabel("Time (ms)", fontsize=8)
-    ax_r1_1.xaxis.set_label_coords(0.5, r1_xlabel_y)
-    ax_r1_1.set_ylabel(r"Imaged angle (rad)", fontsize=8)
-    ax_r1_1.text(
-        0.9,
-        0.05,
-        r"ATP$\gamma$S",
-        transform=ax_r1_1.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8,
-    )
-
-    bin_edges = [i * 2.5 for i in range(145)]
-    ax_r1_2.hist(
-        df_ATPgS.loc[df_ATPgS["State"] % 2 == 0, "Angle"],
-        bins=bin_edges,
-        orientation="horizontal",
-        color="C6",
-    )
-    ax_r1_2.hist(
-        df_ATPgS.loc[df_ATPgS["State"] % 2 == 1, "Angle"],
-        bins=bin_edges,
-        orientation="horizontal",
-        color="C5",
-    )
-    ax_r1_2.set_xlim(0, 175)
-    ax_r1_2.set_xticks([50, 100])
-    ax_r1_2.set_xlabel(r"Frames $N$", fontsize=8)
-    ax_r1_2.xaxis.set_label_coords(0.5, r1_xlabel_y)
-
-    ATP_start_frame = 493
-    ATP_end_frame = 551
-    ATP_n_frames_plotted = ATP_end_frame - ATP_start_frame + 1
-    ATP_plot_offset = (
-        df_ATP["Angle"][ATP_start_frame] - df_ATP["Accum"][ATP_start_frame]
-    )
-    ax_r1_3.plot(
-        dt_ATP * np.arange(ATP_n_frames_plotted),
-        df_ATP["Accum"][ATP_start_frame - 1 : ATP_end_frame] + ATP_plot_offset,
-        "k",
-    )
-    ax_r1_3.set_xlim(0, 1.2)
-    ax_r1_3.set_xticks(np.arange(5) * 0.3)
-    ax_r1_3.set_xlabel("Time (ms)", fontsize=8)
-    ax_r1_3.xaxis.set_label_coords(0.5, r1_xlabel_y)
-    ax_r1_3.text(
-        0.9,
-        0.05,
-        "ATP",
-        transform=ax_r1_3.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8,
-    )
-
-    ax_r1_4.hist(
-        df_ATP.loc[df_ATP["State"] % 2 == 0, "Angle"],
-        bins=bin_edges,
-        orientation="horizontal",
-        color="C6",
-    )
-    ax_r1_4.hist(
-        df_ATP.loc[df_ATP["State"] % 2 == 1, "Angle"],
-        bins=bin_edges,
-        orientation="horizontal",
-        color="darkolivegreen",
-    )
-    ax_r1_4.set_xlim(0, 750)
-    ax_r1_4.set_xticks([300, 600])
-    ax_r1_4.set_xlabel(r"Frames $N$", fontsize=8)
-    ax_r1_4.xaxis.set_label_coords(0.5, r1_xlabel_y)
-    for ax in [ax_r1_2, ax_r1_3, ax_r1_4]:
-        ax.tick_params(labelleft=False)
-    for ax in [ax_r1_1, ax_r1_2, ax_r1_3, ax_r1_4]:
-        ax.set_ylim(0, 360)
-        ax.set_yticks(np.arange(4) * 120)
-        ax.set_yticklabels(["0", r"$\frac{2\pi}{3}$", r"$\frac{4\pi}{3}$", r"$2\pi$"])
-
-    fig.legend(
-        handles=[
-            Patch(facecolor="C6", edgecolor="none", label="Catalytic"),
-            Patch(facecolor="C5", edgecolor="none", label="Binding"),
-            Patch(facecolor="darkolivegreen", edgecolor="none", label="Short"),
-        ],
-        loc="center",
-        bbox_to_anchor=(
-            (
-                min(pos.x0 for pos in r1_right_positions)
-                + max(pos.x1 for pos in r1_right_positions)
-            )
-            / 2,
-            r1_legend_y,
-        ),
-        ncol=3,
-        fontsize=8,
-        frameon=False,
-        handlelength=0.75,
-        columnspacing=1.0,
-    )
-
-    ### panel (c) ###
-    lags_ATPgS = np.arange(1, Gs_ATPgS.shape[0]) * dt_ATPgS
-    ax_r2_0.plot(
-        lags_ATPgS,
-        Gs_ATPgS.reshape(Gs_ATPgS.shape[0], -1)[1:].cpu(),
-        linewidth=0.5,
-        color="C0",
-    )
-    ax_r2_0.set_xlim(lags_ATPgS[0], lags_ATPgS[-1])
-    ax_r2_0.set_ylim(0, 1)
-    ax_r2_0.set_xticks(np.arange(6) * 3 + 1)
-    ax_r2_0.set_yticks(np.arange(6) * 0.2)
-    ax_r2_0.set_ylabel(r"$\hat{G}^{(n)}_{ij}$", fontsize=8)
-    ax_r2_0.yaxis.set_label_coords(prop_ylabel_x, 0.5)
-    ax_r2_0.yaxis.label.set_verticalalignment("top")
-    cutoff_line = ax_r2_0.axvline(
-        x=N_LAGS_TRUNC_ATPgS * dt_ATPgS,
-        linestyle="--",
-        label="Cutoff",
-        color="k",
-        linewidth=0.5,
-    )
-    ax_r2_0.text(
-        0.95,
-        0.5,
-        r"ATP$\gamma$S",
-        transform=ax_r2_0.transAxes,
-        ha="right",
-        va="center",
-        fontsize=8,
-    )
-    lags_ATP = np.arange(1, Gs_ATP.shape[0]) * dt_ATP
-    ax_r2_1.plot(
-        lags_ATP,
-        Gs_ATP.reshape(Gs_ATP.shape[0], -1)[1:].cpu(),
-        linewidth=0.5,
-        color="C0",
-    )
-    ax_r2_1.set_xlim(lags_ATP[0], lags_ATP[-1])
-    ax_r2_1.set_ylim(0, 1)
-    ax_r2_1.set_xticks(np.arange(0, 4) * 0.1 + 0.05)
-    ax_r2_1.set_yticks(np.arange(6) * 0.2)
-    ax_r2_1.set_xlabel(r"Lagtime $n\tau$ (ms)", fontsize=8)
-    ax_r2_1.set_ylabel(r"$\hat{G}^{(n)}_{ij}$", fontsize=8)
-    ax_r2_1.yaxis.set_label_coords(prop_ylabel_x, 0.5)
-    ax_r2_1.yaxis.label.set_verticalalignment("top")
-    ax_r2_1.axvline(
-        x=N_LAGS_TRUNC_ATP * dt_ATP, linestyle="--", color="k", linewidth=0.5
-    )
-    ax_r2_1.text(
-        0.95,
-        0.5,
-        "ATP",
-        transform=ax_r2_1.transAxes,
-        ha="right",
-        va="center",
-        fontsize=8,
-    )
-
-    ### panel (d) ###
-    max_feasible_dwell_ATPgS = np.ptp(df_ATPgS["Time"]) / np.ptp(df_ATPgS["Revo"]) / 3.0
-    ax_r2_2.errorbar(
-        [dwells["ATPgS_cat_cpd"]],
-        [dwells["ATPgS_bind_cpd"]],
-        xerr=[dwells["ATPgS_cat_cpd_error"]],
-        yerr=[dwells["ATPgS_bind_cpd_error"]],
-        marker="o",
-        markerfacecolor="none",
-        capsize=3,
-        color="C2",
-        elinewidth=1.0,
-        label="CPD (0.95 CI)",
-    )
-    ax_r2_2.errorbar(
-        [dwells["ATPgS_cat_msm"]],
-        [dwells["ATPgS_bind_msm"]],
-        xerr=[[dwells["ATPgS_cat_msm_lower"]], [dwells["ATPgS_cat_msm_upper"]]],
-        yerr=[[dwells["ATPgS_bind_msm_lower"]], [dwells["ATPgS_bind_msm_upper"]]],
-        marker="o",
-        markerfacecolor="none",
-        capsize=3,
-        color="C1",
-        elinewidth=1.0,
-        label="MSM (0.95 CI)",
-    )
-    ax_r2_2.errorbar(
-        [dwells["ATPgS_cat_gme"]],
-        [dwells["ATPgS_bind_gme"]],
-        xerr=[[dwells["ATPgS_cat_gme_lower"]], [dwells["ATPgS_cat_gme_upper"]]],
-        yerr=[[dwells["ATPgS_bind_gme_lower"]], [dwells["ATPgS_bind_gme_upper"]]],
-        marker="o",
-        markerfacecolor="none",
-        capsize=3,
-        color="C0",
-        elinewidth=1.0,
-        label="GME (0.95 CI)",
-    )
-    ax_r2_2.fill_between(
-        [0.0, max_feasible_dwell_ATPgS + 1.0],
-        [max_feasible_dwell_ATPgS, -1.0],
-        y2=100,
-        alpha=0.25,
-        color="k",
-        label="Infeasible region",
-    )
-    ax_r2_2.set_xlim(0, 20)
-    ax_r2_2.set_ylim(0, 50)
-    ax_r2_2.set_xlabel("Mean catalytic dwell (ms)", fontsize=8)
-    ax_r2_2.set_ylabel("Mean binding dwell (ms)", fontsize=8)
-    ax_r2_2.set_box_aspect(5 / 2)
-    ax_r2_2.set_anchor("S")
-    ax_r2_2.text(
-        0.93,
-        0.02,
-        r"ATP$\gamma$S",
-        transform=ax_r2_2.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8,
-    )
-
-    max_feasible_dwell_ATP = np.ptp(df_ATP["Time"]) / np.ptp(df_ATP["Revo"]) / 3.0
-    ax_r2_3.errorbar(
-        [dwells["ATP_short_msm"]],
-        [dwells["ATP_cat_msm"]],
-        xerr=[[dwells["ATP_short_msm_lower"]], [dwells["ATP_short_msm_upper"]]],
-        yerr=[[dwells["ATP_cat_msm_lower"]], [dwells["ATP_cat_msm_upper"]]],
-        marker="o",
-        markerfacecolor="none",
-        capsize=3,
-        color="C1",
-        elinewidth=1.0,
-        label="MSM (0.95 CI)",
-    )
-    ax_r2_3.errorbar(
-        [dwells["ATP_short_gme"]],
-        [dwells["ATP_cat_gme"]],
-        xerr=[[dwells["ATP_short_gme_lower"]], [dwells["ATP_short_gme_upper"]]],
-        yerr=[[dwells["ATP_cat_gme_lower"]], [dwells["ATP_cat_gme_upper"]]],
-        marker="o",
-        markerfacecolor="none",
-        capsize=3,
-        color="C0",
-        elinewidth=1.0,
-        label="GME (0.95 CI)",
-    )
-    ax_r2_3.fill_between(
-        [0.0, max_feasible_dwell_ATP + 1.0],
-        [max_feasible_dwell_ATP, -1.0],
-        y2=100,
-        alpha=0.25,
-        color="k",
-        label="Infeasible region",
-    )
-    ax_r2_3.set_xlim(0, 0.2)
-    ax_r2_3.set_ylim(0, 0.5)
-    ax_r2_3.set_xlabel("Mean short dwell (ms)", fontsize=8)
-    ax_r2_3.set_ylabel("Mean catalytic dwell (ms)", fontsize=8)
-    ax_r2_3.set_box_aspect(5 / 2)
-    ax_r2_3.set_anchor("S")
-    ax_r2_3.text(
-        0.93,
-        0.02,
-        "ATP",
-        transform=ax_r2_3.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8,
-    )
-
-    dwell_handles, dwell_labels = ax_r2_2.get_legend_handles_labels()
-    dwell_legend_items = dict(zip(dwell_labels, dwell_handles))
-    dwell_labels = [
-        "Infeasible region",
-        "MSM (0.95 CI)",
-        "CPD (0.95 CI)",
-        "GME (0.95 CI)",
-    ]
-    dwell_handles = [dwell_legend_items[label] for label in dwell_labels]
-
-    ### final legend positions and panel labels ###
-    panel_label_fontsize = 8
-    cutoff_legend_center_offset = 0.017
-    dwell_positions = [ax.get_position() for ax in [ax_r2_2, ax_r2_3]]
-    prop_positions = [ax.get_position() for ax in [ax_r2_0, ax_r2_1]]
-    lower_legend_top_y = max(pos.y1 for pos in dwell_positions) + 0.08
-    fig.legend(
-        handles=[cutoff_line],
-        labels=["Cutoff"],
-        loc="upper center",
-        bbox_to_anchor=(
-            (
-                min(pos.x0 for pos in prop_positions)
-                + max(pos.x1 for pos in prop_positions)
-            )
-            / 2,
-            lower_legend_top_y - cutoff_legend_center_offset,
-        ),
-        fontsize=8,
-        frameon=False,
-        handlelength=1.5,
-    )
-    dwell_legend = fig.legend(
-        handles=dwell_handles,
-        labels=dwell_labels,
-        loc="upper center",
-        bbox_to_anchor=(
-            (
-                min(pos.x0 for pos in dwell_positions)
-                + max(pos.x1 for pos in dwell_positions)
-            )
-            / 2,
-            lower_legend_top_y,
-        ),
-        ncol=2,
-        fontsize=8,
-        frameon=False,
-        handlelength=1.0,
-        columnspacing=1.0,
-    )
-    ax_r1_0.text(
-        -0.3,
-        rotor_y,
-        "(a)",
-        transform=ax_r1_0.transAxes,
-        ha="left",
-        va="center",
-        fontsize=panel_label_fontsize,
-    )
-    fig.draw_without_rendering()
-    angle_ylabel_bbox = ax_r1_1.yaxis.label.get_window_extent()
-    panel_a_x = fig.transFigure.inverted().transform(
-        ax_r1_0.transAxes.transform((-0.3, rotor_y))
-    )[0]
-    panel_b_x = (
-        fig.transFigure.inverted().transform(
-            (angle_ylabel_bbox.x0, angle_ylabel_bbox.y1)
-        )[0]
-        - 0.005
-    )
-    dwell_legend_text_bboxes = [
-        text.get_window_extent() for text in dwell_legend.get_texts()
-    ]
-    dwell_legend_first_row_y = fig.transFigure.inverted().transform(
-        (0, max((bbox.y0 + bbox.y1) / 2 for bbox in dwell_legend_text_bboxes))
-    )[1]
-    fig.text(
-        panel_b_x,
-        r1_legend_y,
-        "(b)",
-        ha="left",
-        va="center",
-        fontsize=panel_label_fontsize,
-    )
-    fig.text(
-        panel_a_x,
-        dwell_legend_first_row_y,
-        "(c)",
-        ha="left",
-        va="center",
-        fontsize=panel_label_fontsize,
-    )
-    fig.text(
-        panel_b_x,
-        dwell_legend_first_row_y,
-        "(d)",
-        ha="left",
-        va="center",
-        fontsize=panel_label_fontsize,
-    )
-
+    fig = make_figure(df_ATPgS, df_ATP, dt_ATPgS, dt_ATP, Gs_ATPgS, Gs_ATP, dwells)
     fig.savefig(RES_DIR / FIG_FN, bbox_inches="tight")
     print(f"BMF1 figure saved to {RES_DIR / FIG_FN!s}")
 

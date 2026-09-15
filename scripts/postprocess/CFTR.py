@@ -9,11 +9,10 @@ This script takes about 5 min to run.
 """
 
 ### IMPORTS ###
-import fnmatch
 import json
 import os
+from dataclasses import dataclass
 from math import ceil
-from pathlib import Path
 
 import lightning as L
 import numpy as np
@@ -22,11 +21,19 @@ import torch
 from matplotlib import pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.colors import to_rgba
+from matplotlib.figure import Figure
 from matplotlib.legend_handler import HandlerTuple
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from numpy.typing import ArrayLike
 from scipy.stats import norm
 from tqdm import tqdm
+from utils import (
+    apply_plot_style,
+    artist_bbox_in_figure,
+    matching_paths,
+    style_axes,
+)
 
 from gmex.markov_process import MarkovChain
 from gmex.nakajima_zwanzig import TransferMatrixNZGME, get_Ks_from_Us
@@ -76,31 +83,712 @@ EXPTS = WT_EXPTS + MUT_EXPTS
 WT_APO_DIR = WT_EXPTS[0]
 
 
-### HELPERS ###
-def _get_bootstrap_fns(template: str, bootstrap_dir: Path):
-    """Get filenames in BOOTSTRAP_DIR that match template."""
-    return sorted(
-        bootstrap_dir / name
-        for name in os.listdir(bootstrap_dir)
-        if fnmatch.fnmatch(name, template)
+@dataclass
+class _FigureAxes:
+    """Axes grouped by their roles in the CFTR figure.
+
+    Parameters
+    ----------
+    structure : matplotlib.axes.Axes
+        Structural illustration spanning the first two rows.
+    traces : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]
+        Wild-type and mutant example traces.
+    rates : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes, matplotlib.axes.Axes]
+        ATP turnover, MSM irreversibility, and GME irreversibility.
+    kernels : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]
+        Apo and GLPG1837 kernel panels.
+    solvent_exchange : matplotlib.axes.Axes
+        Solvent-exchange curves.
+    relaxations : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes, matplotlib.axes.Axes]
+        WT, G551D, and L927P relaxation panels.
+    """
+
+    structure: Axes
+    traces: tuple[Axes, Axes]
+    rates: tuple[Axes, Axes, Axes]
+    kernels: tuple[Axes, Axes]
+    solvent_exchange: Axes
+    relaxations: tuple[Axes, Axes, Axes]
+
+
+def _create_axes() -> tuple[Figure, _FigureAxes]:
+    """Create the CFTR panels and apply their fixed layout offsets.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        Figure with the manuscript dimensions.
+    axes : _FigureAxes
+        Named panel axes, including the original shared-axis relationships.
+    """
+    fig = plt.figure(figsize=(6, 7))
+    outer = fig.add_gridspec(nrows=4, ncols=1, height_ratios=[1.5, 1.75, 1.5, 1.5])
+
+    # top two rows: merged left panel, with row-specific right panels
+    gs_r12 = outer[:2].subgridspec(
+        2, 4, width_ratios=[3, 2, 2, 2], hspace=0.5, wspace=0.2
+    )
+    ax_structure = fig.add_subplot(gs_r12[:, 0])
+
+    # upper-right panel split vertically into 2 equal axes with shared x
+    gs_r1_12_split = gs_r12[0, 1:].subgridspec(2, 1, height_ratios=[1, 1], hspace=0.2)
+    ax_trace_wt = fig.add_subplot(gs_r1_12_split[0, 0])
+    ax_trace_mutant = fig.add_subplot(gs_r1_12_split[1, 0], sharex=ax_trace_wt)
+    ax_trace_wt.tick_params(labelbottom=False)
+
+    # middle row
+    gs_r2_123 = gs_r12[1, 1:].subgridspec(1, 3, width_ratios=[1, 1, 1], wspace=0.75)
+    ax_turnover = fig.add_subplot(gs_r2_123[0, 0])
+    ax_msm_epr = fig.add_subplot(gs_r2_123[0, 1])
+    ax_gme_epr = fig.add_subplot(gs_r2_123[0, 2])
+
+    # ground row
+    gs_r3 = outer[2].subgridspec(1, 2, width_ratios=[1, 1], wspace=0.3)
+    gs_r3_01_split = gs_r3[0, 0].subgridspec(2, 1, height_ratios=[1, 1], hspace=0.2)
+    ax_kernel_apo = fig.add_subplot(gs_r3_01_split[0, 0])
+    ax_kernel_glpg = fig.add_subplot(gs_r3_01_split[1, 0])
+    ax_solvent = fig.add_subplot(gs_r3[0, 1])
+    ax_kernel_apo.tick_params(labelbottom=False)
+
+    # basement row
+    gs_r4 = outer[3].subgridspec(1, 3, width_ratios=[1, 1, 1], wspace=0.125)
+    ax_relax_wt = fig.add_subplot(gs_r4[0, 0])
+    ax_relax_g551d = fig.add_subplot(gs_r4[0, 1], sharey=ax_relax_wt)
+    ax_relax_l927p = fig.add_subplot(gs_r4[0, 2], sharey=ax_relax_wt)
+    ax_relax_g551d.tick_params(labelleft=False)
+    ax_relax_l927p.tick_params(labelleft=False)
+
+    style_axes(fig.axes)
+    ax_structure.set_axis_off()
+    fig.subplots_adjust(hspace=0.5)
+
+    # Apply fixed offsets before drawing any panel contents.
+    panel_a_gap = ax_trace_wt.get_position().x0 - ax_structure.get_position().x1
+    left_shift = panel_a_gap / 3
+    for ax in [ax_trace_wt, ax_trace_mutant]:
+        pos = ax.get_position()
+        ax.set_position(
+            (pos.x0 - left_shift, pos.y0, pos.width + left_shift, pos.height)
+        )
+    for ax in [ax_turnover, ax_msm_epr, ax_gme_epr]:
+        pos = ax.get_position()
+        x_shift = left_shift if ax is ax_turnover else 0.0
+        ax.set_position((pos.x0 - x_shift, pos.y0 + 0.005, pos.width, pos.height))
+
+    return fig, _FigureAxes(
+        structure=ax_structure,
+        traces=(ax_trace_wt, ax_trace_mutant),
+        rates=(ax_turnover, ax_msm_epr, ax_gme_epr),
+        kernels=(ax_kernel_apo, ax_kernel_glpg),
+        solvent_exchange=ax_solvent,
+        relaxations=(ax_relax_wt, ax_relax_g551d, ax_relax_l927p),
     )
 
 
-if __name__ == "__main__":
-    ### SETUP ###
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    norm_CI_ppf_one_sided = -norm.ppf(0.5 - CI_PCT / 2.0).item()
-    try:
-        plt.style.use("rotskoff")
-        plt.rcParams.update(
-            {
-                "text.usetex": True,
-                "font.family": "CMU",
-                "text.latex.preamble": r"\usepackage{amsfonts}",
-            }
+def _plot_condition_bars(
+    ax: Axes,
+    means: ArrayLike,
+    errors: ArrayLike,
+    color: str,
+    error_color: str | None = None,
+) -> None:
+    """Draw paired apo and GLPG1837 bars for the two CFTR mutants.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes on which to draw the paired bars.
+    means, errors : array_like
+        Four bar heights and their symmetric or asymmetric error widths.
+    color : str
+        Color for the translucent bars and hatched outlines.
+    error_color : str or None, optional
+        Explicit error-bar color; use Matplotlib's default when omitted.
+    """
+    bar_width = 0.35
+    group_x = np.array([0, 1])
+    bar_x = np.array(
+        [
+            group_x[0] - bar_width / 2,
+            group_x[0] + bar_width / 2,
+            group_x[1] - bar_width / 2,
+            group_x[1] + bar_width / 2,
+        ]
+    )
+    error_style: dict[str, float | str] = {"elinewidth": 0.5, "capthick": 0.5}
+    if error_color is not None:
+        error_style["ecolor"] = error_color
+    bars = ax.bar(
+        bar_x,
+        means,
+        yerr=errors,
+        width=bar_width,
+        facecolor=to_rgba(color, 0.25),
+        edgecolor=color,
+        linewidth=0.5,
+        capsize=3,
+        error_kw=error_style,
+    )
+    ax.bar(
+        bar_x[[1, 3]],
+        np.asarray(means)[[1, 3]],
+        width=bar_width,
+        facecolor="none",
+        edgecolor=color,
+        linewidth=0.5,
+        hatch="////",
+        zorder=bars[0].get_zorder() + 0.1,
+    )
+    ax.set_xticks(group_x)
+    ax.set_xticklabels(["G551D", "L927P"])
+
+
+def _plot_curve_band(
+    ax: Axes,
+    times: ArrayLike,
+    means: ArrayLike,
+    lower: ArrayLike,
+    upper: ArrayLike,
+    color: str,
+    linestyle: str | None = None,
+) -> None:
+    """Draw a mean curve followed by its confidence band.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axes on which to draw the curve.
+    times : array_like
+        Time coordinates shared by the mean and confidence bounds.
+    means, lower, upper : array_like
+        Mean values and lower and upper confidence bounds.
+    color : str
+        Color shared by the curve and confidence band.
+    linestyle : str or None, optional
+        Explicit line style; preserve the active style's default when omitted.
+    """
+    if linestyle is None:
+        ax.plot(times, means, c=color)
+    else:
+        ax.plot(times, means, c=color, linestyle=linestyle)
+    ax.fill_between(times, lower, upper, color=color, alpha=0.25)
+
+
+def _plot_relaxation_panel(
+    ax: Axes,
+    times: ArrayLike,
+    curves: dict[str, list[float]],
+    variant: str,
+) -> None:
+    """Draw four relaxation curves for one CFTR variant in their original order.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Relaxation panel to populate.
+    times : array_like
+        Time coordinates for every model curve.
+    curves : dict[str, list[float]]
+        Mean curves and confidence bounds keyed by experiment and model.
+    variant : str
+        Variant name used in both the data keys and panel annotation.
+    """
+    for condition, linestyle in [("", None), ("_10uM_GLPG1837", "-.")]:
+        for model, color in [("msm", "C1"), ("gme", "C0")]:
+            key = f"{variant}_3mM_ATP{condition}_{model}"
+            _plot_curve_band(
+                ax,
+                times,
+                curves[f"{key}_means"],
+                curves[f"{key}_lower"],
+                curves[f"{key}_upper"],
+                color,
+                linestyle,
+            )
+    plot_times = np.asarray(times)
+    ax.set_xlim(plot_times[0], plot_times[-1])
+    ax.set_xlabel("Time (s)", fontsize=8)
+    ax.text(
+        0.98,
+        0.02,
+        variant,
+        transform=ax.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=6,
+    )
+
+
+def _plot_kernels(
+    ax: Axes, lagtimes: ArrayLike, kernels: torch.Tensor, linestyle: str
+) -> None:
+    """Draw every entry of a prepared memory-kernel sequence.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Kernel panel to populate.
+    lagtimes : array_like
+        Delay coordinates, excluding lag zero.
+    kernels : torch.Tensor
+        Memory kernels, including lag zero.
+    linestyle : str
+        Line style identifying the CFTR variant.
+    """
+    ax.plot(
+        lagtimes,
+        kernels.reshape(kernels.shape[0], -1)[1:].cpu(),
+        color="C0",
+        linewidth=0.5,
+        linestyle=linestyle,
+        label=None,
+    )
+
+
+def _align_irreversibility_panels(
+    fig: Figure, ax_turnover: Axes, ax_msm_epr: Axes, ax_gme_epr: Axes
+) -> None:
+    """Equalize the rendered gaps before the two irreversibility y-axis labels.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Completed figure to draw before measuring its labels.
+    ax_turnover, ax_msm_epr, ax_gme_epr : matplotlib.axes.Axes
+        Consecutive ATPase, MSM, and GME axes; only the MSM axes move.
+    """
+    fig.draw_without_rendering()
+    msm_label_bbox = artist_bbox_in_figure(fig, ax_msm_epr.yaxis.label)
+    gme_label_bbox = artist_bbox_in_figure(fig, ax_gme_epr.yaxis.label)
+    msm_pos = ax_msm_epr.get_position()
+    msm_label_gap = msm_label_bbox.x0 - ax_turnover.get_position().x1
+    gme_label_gap = gme_label_bbox.x0 - msm_pos.x1
+    msm_shift = (gme_label_gap - msm_label_gap) / 2
+    ax_msm_epr.set_position(
+        (msm_pos.x0 + msm_shift, msm_pos.y0, msm_pos.width, msm_pos.height)
+    )
+
+
+def make_figure(
+    solventx_curves: dict[str, list[float]],
+    relax_curves: dict[str, list[float]],
+    epr_df: pd.DataFrame,
+    example_traces: tuple[pd.DataFrame, pd.DataFrame],
+    kernels: dict[str, torch.Tensor],
+    ci_multiplier: float,
+) -> Figure:
+    """Draw the CFTR figure using the original panel geometry and alignment.
+
+    Parameters
+    ----------
+    solventx_curves : dict[str, list[float]]
+        Experimental and model solvent-exchange curves and confidence bounds.
+    relax_curves : dict[str, list[float]]
+        Model relaxation curves and confidence bounds for each experiment.
+    epr_df : pandas.DataFrame
+        ATP turnover and irreversibility estimates indexed by experiment.
+    example_traces : tuple[pandas.DataFrame, pandas.DataFrame]
+        Wild-type and G551D example traces in their original table format.
+    kernels : dict[str, torch.Tensor]
+        Prepared memory kernels indexed by experiment.
+    ci_multiplier : float
+        Normal-distribution quantile for turnover confidence intervals.
+
+    Returns
+    -------
+    fig : matplotlib.figure.Figure
+        Completed figure, ready to save.
+    """
+    fig, axes = _create_axes()
+    ax_structure = axes.structure
+    ax_trace_wt, ax_trace_mutant = axes.traces
+    ax_turnover, ax_msm_epr, ax_gme_epr = axes.rates
+    ax_kernel_apo, ax_kernel_glpg = axes.kernels
+    ax_solvent = axes.solvent_exchange
+    ax_relax_wt, ax_relax_g551d, ax_relax_l927p = axes.relaxations
+
+    ### panel (a) ###
+    ax_structure.text(
+        -0.25,
+        1.007,
+        "High-FRET,\nNBD-dimeric",
+        transform=ax_structure.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_structure.text(
+        0.6,
+        -0.065,
+        "Low-FRET,\nNBD-monomeric",
+        transform=ax_structure.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=8,
+    )
+
+    ### panel (b) ###
+    nsteps_example = 1000
+    plot_times = np.arange(nsteps_example + 1) * DT
+
+    df_wt_example, df_mut_example = example_traces
+    wt_FRET_example = np.array(df_wt_example["Fret_223"].iloc[: nsteps_example + 1])
+    wt_ref_example = np.array(df_wt_example["Ref_223"].iloc[: nsteps_example + 1])
+    del df_wt_example
+
+    mut_FRET_example = np.array(df_mut_example["Fret_329"].iloc[: nsteps_example + 1])
+    mut_ref_example = np.array(df_mut_example["Ref_329"].iloc[: nsteps_example + 1])
+    del df_mut_example
+
+    ax_trace_wt.plot(plot_times, wt_FRET_example, c="k", alpha=0.25)
+    ax_trace_wt.plot(plot_times, wt_ref_example, c="k")
+    ax_trace_wt.set_xlim(plot_times[0], plot_times[-1])
+    ax_trace_wt.set_ylim(0.0, 0.7)
+    ax_trace_wt.set_yticks(0.25 * np.arange(3))
+    ax_trace_wt.text(
+        0.99,
+        0.03,
+        "WT",
+        transform=ax_trace_wt.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=6,
+    )
+
+    ax_trace_mutant.plot(plot_times, mut_FRET_example, c="k", alpha=0.25)
+    ax_trace_mutant.plot(plot_times, mut_ref_example, c="k")
+    ax_trace_mutant.set_xlim(plot_times[0], plot_times[-1])
+    ax_trace_mutant.set_ylim(0.0, 0.7)
+    ax_trace_mutant.set_yticks(0.25 * np.arange(3))
+    ax_trace_mutant.text(
+        0.99,
+        0.03,
+        "Mutant (G551D)",
+        transform=ax_trace_mutant.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=6,
+    )
+    ax_trace_mutant.set_xlabel("Time (s)", fontsize=8)
+    r1_trace_positions = [ax.get_position() for ax in [ax_trace_wt, ax_trace_mutant]]
+    fig.text(
+        min(pos.x0 for pos in r1_trace_positions) - 0.07,
+        (
+            min(pos.y0 for pos in r1_trace_positions)
+            + max(pos.y1 for pos in r1_trace_positions)
         )
-    except OSError:
-        pass
+        / 2,
+        "FRET",
+        rotation="vertical",
+        ha="center",
+        va="center",
+        fontsize=8,
+    )
+
+    ### panel (c) ###
+    turnover_means = [
+        epr_df.loc[expt]["ATP turnover mean (1 / min)"] / 60 for expt in MUT_EXPTS
+    ]
+    turnover_errs = [
+        ci_multiplier * epr_df.loc[expt]["ATP turnover SE (1 / min)"] / 60
+        for expt in MUT_EXPTS
+    ]
+    _plot_condition_bars(ax_turnover, turnover_means, turnover_errs, "k")
+    ax_turnover.set_ylabel(r"$k_{\mathrm{ATPase}}$ (Hz)", fontsize=8)
+    ax_turnover.set_ylim(0, 0.2)
+
+    msm_epr_means = np.array(
+        [1e3 * epr_df.loc[expt]["MSM_EPR_mean (kB / s)"] for expt in MUT_EXPTS]
+    )
+    msm_epr_lower = np.array(
+        [1e3 * epr_df.loc[expt]["MSM_EPR_lower (kB / s)"] for expt in MUT_EXPTS]
+    )
+    msm_epr_upper = np.array(
+        [1e3 * epr_df.loc[expt]["MSM_EPR_upper (kB / s)"] for expt in MUT_EXPTS]
+    )
+    _plot_condition_bars(
+        ax_msm_epr,
+        msm_epr_means,
+        np.vstack([msm_epr_means - msm_epr_lower, msm_epr_upper - msm_epr_means]),
+        "C1",
+        error_color="C1",
+    )
+    ax_msm_epr.set_yticks([0.00, 0.03, 0.06, 0.09])
+    ax_msm_epr.set_ylim(0.00, 0.09)
+    ax_msm_epr.set_ylabel(r"$\hat{\sigma}_{\mathrm{MSM}}$ (m$k_B$/s)", fontsize=8)
+
+    gme_epr_means = np.array(
+        [1e3 * epr_df.loc[expt]["GME_EPR_mean (kB / s)"] for expt in MUT_EXPTS]
+    )
+    gme_epr_lower = np.array(
+        [1e3 * epr_df.loc[expt]["GME_EPR_lower (kB / s)"] for expt in MUT_EXPTS]
+    )
+    gme_epr_upper = np.array(
+        [1e3 * epr_df.loc[expt]["GME_EPR_upper (kB / s)"] for expt in MUT_EXPTS]
+    )
+    _plot_condition_bars(
+        ax_gme_epr,
+        gme_epr_means,
+        np.vstack([gme_epr_means - gme_epr_lower, gme_epr_upper - gme_epr_means]),
+        "C0",
+        error_color="C0",
+    )
+    ax_gme_epr.set_yticks(40 * np.arange(4))
+    ax_gme_epr.set_ylabel(
+        r"$\hat{\sigma}_{\mathrm{GME}}$ (m$k_B$/s)", fontsize=8, labelpad=0
+    )
+
+    r2_positions = [ax.get_position() for ax in [ax_turnover, ax_msm_epr, ax_gme_epr]]
+    r2_xcenter = (
+        min(pos.x0 for pos in r2_positions) + max(pos.x1 for pos in r2_positions)
+    ) / 2
+    r2_ybottom = min(pos.y0 for pos in r2_positions)
+    fig.legend(
+        handles=[
+            Patch(facecolor="white", edgecolor="k", linewidth=0.5, label="Apo"),
+            Patch(
+                facecolor="white",
+                edgecolor="k",
+                linewidth=0.5,
+                hatch="////",
+                label="GLPG1837",
+            ),
+        ],
+        loc="upper center",
+        bbox_to_anchor=(r2_xcenter, r2_ybottom - 0.025),
+        ncols=2,
+        fontsize=8,
+        frameon=False,
+        handlelength=1.0,
+        columnspacing=1.0,
+    )
+
+    ### panel (d) ###
+    plot_Ks_lagtimes = np.arange(1, N_LAGS_TOTAL) * DT
+
+    _plot_kernels(ax_kernel_apo, plot_Ks_lagtimes, kernels["WT_3mM_ATP"], "-")
+    _plot_kernels(ax_kernel_apo, plot_Ks_lagtimes, kernels["G551D_3mM_ATP"], ":")
+    _plot_kernels(ax_kernel_apo, plot_Ks_lagtimes, kernels["L927P_3mM_ATP"], "--")
+    ax_kernel_apo.axvline(
+        x=N_LAGS_TRUNC * DT, linestyle="--", label="Cutoff", color="k", linewidth=0.5
+    )
+    ax_kernel_apo.set_xlim(plot_Ks_lagtimes[0], plot_Ks_lagtimes[-1])
+    ax_kernel_apo.set_ylim(-1e-2, 1e-2)
+    ax_kernel_apo.text(
+        0.96,
+        0.1,
+        "Apo",
+        transform=ax_kernel_apo.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=6,
+    )
+    ax_kernel_apo.legend(
+        handles=[
+            Line2D([0], [0], color="k", linestyle="--", linewidth=0.5, label="Cutoff"),
+            Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5, label="WT"),
+        ],
+        loc="upper right",
+        ncols=2,
+        fontsize=6,
+        frameon=False,
+        handlelength=1.5,
+        columnspacing=0.8,
+    )
+
+    _plot_kernels(
+        ax_kernel_glpg, plot_Ks_lagtimes, kernels["WT_3mM_ATP_10uM_GLPG1837"], "-"
+    )
+    _plot_kernels(
+        ax_kernel_glpg, plot_Ks_lagtimes, kernels["G551D_3mM_ATP_10uM_GLPG1837"], ":"
+    )
+    _plot_kernels(
+        ax_kernel_glpg, plot_Ks_lagtimes, kernels["L927P_3mM_ATP_10uM_GLPG1837"], "--"
+    )
+    ax_kernel_glpg.axvline(
+        x=N_LAGS_TRUNC * DT, linestyle="--", label="Cutoff", color="k", linewidth=0.5
+    )
+    ax_kernel_glpg.set_xlim(plot_Ks_lagtimes[0], plot_Ks_lagtimes[-1])
+    ax_kernel_glpg.set_ylim(-1e-2, 1e-2)
+    ax_kernel_glpg.text(
+        0.96,
+        0.1,
+        r"GLPG1837",
+        transform=ax_kernel_glpg.transAxes,
+        ha="right",
+        va="bottom",
+        fontsize=6,
+    )
+    ax_kernel_glpg.set_xlabel(r"Delay n$\tau$ (s)", fontsize=8)
+    ax_kernel_glpg.set_ylabel(r"$\hat{K}_{ij}^{(n)}$", fontsize=8, labelpad=0)
+    ax_kernel_glpg.yaxis.set_label_coords(-0.2, 0.975)
+    ax_kernel_glpg.set_xticks(0.1 + 0.6 * np.arange(7))
+    ax_kernel_glpg.legend(
+        handles=[
+            Line2D([0], [0], color="C0", linestyle=":", linewidth=0.5, label="G551D"),
+            Line2D([0], [0], color="C0", linestyle="--", linewidth=0.5, label="L927P"),
+        ],
+        loc="upper right",
+        ncols=2,
+        fontsize=6,
+        frameon=False,
+        handlelength=1.5,
+        columnspacing=0.8,
+    )
+
+    ### panel (e) ###
+    for model, time_key, color in [
+        ("expt", "expt_times", "k"),
+        ("msm", "model_times", "C1"),
+        ("gme", "model_times", "C0"),
+    ]:
+        _plot_curve_band(
+            ax_solvent,
+            solventx_curves[time_key],
+            solventx_curves[f"{model}_means"],
+            solventx_curves[f"{model}_lower"],
+            solventx_curves[f"{model}_upper"],
+            color,
+        )
+    ax_solvent.set_xlim(0.0, solventx_curves["expt_times"][-1])
+    ax_solvent.set_ylim(0.56, 0.84)
+    ax_solvent.set_xlabel("Time from solvent exchange (s)", fontsize=8)
+    ax_solvent.set_ylabel("Dimer fraction", fontsize=8, labelpad=0)
+    ax_solvent.yaxis.set_label_coords(-0.17, 0.42)
+    ax_solvent.legend(
+        handles=[
+            (
+                Patch(facecolor="k", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="k", linestyle="-", linewidth=0.5),
+            ),
+            (
+                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C1", linestyle="-", linewidth=0.5),
+            ),
+            (
+                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5),
+            ),
+        ],
+        labels=["Experiment (0.95 CI)", "MSM (0.95 CI)", "GME (0.95 CI)"],
+        loc="upper left",
+        fontsize=6,
+        frameon=False,
+        handlelength=1.0,
+        handler_map={tuple: HandlerTuple(ndivide=1)},
+    )
+
+    ### panel (f) ###
+    relax_times = np.arange(NSTEPS_RELAX + 1) * DT
+
+    # WT models
+    _plot_relaxation_panel(ax_relax_wt, relax_times, relax_curves, "WT")
+    ax_relax_wt.set_ylim(0.0, 1.0)
+    ax_relax_wt.yaxis.set_label_coords(-0.275, 0.0)
+    ax_relax_wt.set_ylabel("Dimer fraction", fontsize=8, labelpad=0)
+
+    # G551D models
+    _plot_relaxation_panel(ax_relax_g551d, relax_times, relax_curves, "G551D")
+    ax_relax_g551d.legend(
+        handles=[
+            (
+                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C1", linestyle="-", linewidth=0.5),
+            ),
+            (
+                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5),
+            ),
+            (
+                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C1", linestyle="-.", linewidth=0.5),
+            ),
+            (
+                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
+                Line2D([0], [0], color="C0", linestyle="-.", linewidth=0.5),
+            ),
+        ],
+        labels=[
+            "Apo MSM (0.95 CI)",
+            "Apo GME (0.95 CI)",
+            "GLPG1837 MSM (0.95 CI)",
+            "GLPG1837 GME (0.95 CI)",
+        ],
+        loc="upper center",
+        fontsize=6,
+        frameon=False,
+        handlelength=1.0,
+        handler_map={tuple: HandlerTuple(ndivide=1)},
+    )
+
+    # L927P models
+    _plot_relaxation_panel(ax_relax_l927p, relax_times, relax_curves, "L927P")
+
+    ### annotations ###
+    ax_structure.text(
+        -0.42,
+        1.01,
+        "(a)",
+        transform=ax_structure.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_trace_wt.text(
+        -0.17,
+        1.07,
+        "(b)",
+        transform=ax_trace_wt.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_turnover.text(
+        -0.77,
+        1.07,
+        "(c)",
+        transform=ax_turnover.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_kernel_apo.text(
+        -0.28,
+        1.08,
+        "(d)",
+        transform=ax_kernel_apo.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_solvent.text(
+        -0.24,
+        1.04,
+        "(e)",
+        transform=ax_solvent.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+    ax_relax_wt.text(
+        -0.39,
+        1.1,
+        "(f)",
+        transform=ax_relax_wt.transAxes,
+        ha="left",
+        va="top",
+        fontsize=8,
+    )
+
+    _align_irreversibility_panels(fig, ax_turnover, ax_msm_epr, ax_gme_epr)
+    return fig
+
+
+def main() -> None:
+    """Analyze the CFTR models and save the manuscript figure."""
+    ### SETUP ###
+    norm_CI_ppf_one_sided = -norm.ppf(0.5 - CI_PCT / 2.0).item()
+    apply_plot_style()
     plt.rcParams.update({"hatch.linewidth": 0.5})
 
     ### SOLVENT-EXCHANGE CURVES ###
@@ -150,9 +838,7 @@ if __name__ == "__main__":
 
         # initialize solvent-exchange model curves
         bootstrap_WT_apo_dir = RES_DIR / WT_APO_DIR / BOOTSTRAP_DIR
-        bootstrap_WT_apo_Us_fns = _get_bootstrap_fns(
-            BOOTSTRAP_US_FN, bootstrap_WT_apo_dir
-        )
+        bootstrap_WT_apo_Us_fns = matching_paths(bootstrap_WT_apo_dir, BOOTSTRAP_US_FN)
         print(f"{len(bootstrap_WT_apo_Us_fns)} bootstraps detected")
         msm_bootstrap_solventx_buffer = np.empty(
             (len(bootstrap_WT_apo_Us_fns), nsteps_solventx_models + 1)
@@ -236,7 +922,7 @@ if __name__ == "__main__":
 
         for expt in EXPTS:  # iterate over experiments
             bootstrap_dir = RES_DIR / expt / BOOTSTRAP_DIR
-            bootstrap_Us_fns = _get_bootstrap_fns(BOOTSTRAP_US_FN, bootstrap_dir)
+            bootstrap_Us_fns = matching_paths(bootstrap_dir, BOOTSTRAP_US_FN)
             print(
                 f"{expt.replace('_', ' ')} CFTR: {len(bootstrap_Us_fns)} bootstraps detected."
             )
@@ -328,8 +1014,8 @@ if __name__ == "__main__":
 
         for expt in EXPTS:
             bootstrap_dir = RES_DIR / expt / BOOTSTRAP_DIR
-            bootstrap_Gs_fns = _get_bootstrap_fns(BOOTSTRAP_GS_FN, bootstrap_dir)
-            bootstrap_Us_fns = _get_bootstrap_fns(BOOTSTRAP_US_FN, bootstrap_dir)
+            bootstrap_Gs_fns = matching_paths(bootstrap_dir, BOOTSTRAP_GS_FN)
+            bootstrap_Us_fns = matching_paths(bootstrap_dir, BOOTSTRAP_US_FN)
             assert len(bootstrap_Us_fns) == len(bootstrap_Gs_fns), (
                 "unequal NZ and TCL bootstraps"
             )
@@ -374,679 +1060,33 @@ if __name__ == "__main__":
 
         epr_df.to_csv(RES_DIR / IRREVERSIBILITY_FN)
 
-    ### PLOTTING ###
-    ### plot setup ###
-    fig = plt.figure(figsize=(6, 7))
-    outer = fig.add_gridspec(nrows=4, ncols=1, height_ratios=[1.5, 1.75, 1.5, 1.5])
-
-    # top two rows: merged left panel, with row-specific right panels
-    gs_r12 = outer[:2].subgridspec(
-        2, 4, width_ratios=[3, 2, 2, 2], hspace=0.5, wspace=0.2
+    # Load the remaining figure inputs before drawing.
+    example_traces = (
+        pd.read_csv(DATA_DIR / "WT_3mM_ATP/expt_1.csv", index_col=False),
+        pd.read_csv(DATA_DIR / "G551D_3mM_ATP/expt_4.csv", index_col=False),
     )
-    ax_r1_0 = fig.add_subplot(gs_r12[:, 0])
-    ax_r2_0 = ax_r1_0
-
-    # upper-right panel split vertically into 2 equal axes with shared x
-    gs_r1_12_split = gs_r12[0, 1:].subgridspec(2, 1, height_ratios=[1, 1], hspace=0.2)
-    ax_r1_1 = fig.add_subplot(gs_r1_12_split[0, 0])
-    ax_r1_2 = fig.add_subplot(gs_r1_12_split[1, 0], sharex=ax_r1_1)
-    ax_r1_1.tick_params(labelbottom=False)
-
-    # middle row
-    gs_r2_123 = gs_r12[1, 1:].subgridspec(1, 3, width_ratios=[1, 1, 1], wspace=0.75)
-    ax_r2_1 = fig.add_subplot(gs_r2_123[0, 0])
-    ax_r2_2 = fig.add_subplot(gs_r2_123[0, 1])
-    ax_r2_3 = fig.add_subplot(gs_r2_123[0, 2])
-
-    # ground row
-    gs_r3 = outer[2].subgridspec(1, 2, width_ratios=[1, 1], wspace=0.3)
-    gs_r3_01_split = gs_r3[0, 0].subgridspec(2, 1, height_ratios=[1, 1], hspace=0.2)
-    ax_r3_0 = fig.add_subplot(gs_r3_01_split[0, 0])
-    ax_r3_1 = fig.add_subplot(gs_r3_01_split[1, 0])
-    ax_r3_2 = fig.add_subplot(gs_r3[0, 1])
-    ax_r3_0.tick_params(labelbottom=False)
-
-    # basement row
-    gs_r4 = outer[3].subgridspec(1, 3, width_ratios=[1, 1, 1], wspace=0.125)
-    ax_r4_0 = fig.add_subplot(gs_r4[0, 0])
-    ax_r4_1 = fig.add_subplot(gs_r4[0, 1], sharey=ax_r4_0)
-    ax_r4_2 = fig.add_subplot(gs_r4[0, 2], sharey=ax_r4_0)
-    ax_r4_1.tick_params(labelleft=False)
-    ax_r4_2.tick_params(labelleft=False)
-
-    # flat list of all 12 axes
-    axes = [
-        ax_r1_0,
-        ax_r1_1,
-        ax_r1_2,
-        ax_r2_0,
-        ax_r2_1,
-        ax_r2_2,
-        ax_r2_3,
-        ax_r3_0,
-        ax_r3_1,
-        ax_r3_2,
-        ax_r4_0,
-        ax_r4_1,
-        ax_r4_2,
-    ]
-    for a in axes:
-        a.tick_params(axis="both", which="both", labelsize=8)
-        for axis in ["right", "top", "left", "bottom"]:
-            a.spines[axis].set_linewidth(0.5)
-    ax_r1_0.set_axis_off()
-    fig.subplots_adjust(hspace=0.5)
-
-    for ax in [ax_r2_1, ax_r2_2, ax_r2_3]:
-        pos = ax.get_position()
-        ax.set_position((pos.x0, pos.y0 + 0.005, pos.width, pos.height))
-
-    # Reduce the gap after panel (a) by a third, keeping (b) and (c) right-aligned.
-    panel_a_gap = ax_r1_1.get_position().x0 - ax_r1_0.get_position().x1
-    left_shift = panel_a_gap / 3
-    for ax in [ax_r1_1, ax_r1_2]:
-        pos = ax.get_position()
-        ax.set_position(
-            (pos.x0 - left_shift, pos.y0, pos.width + left_shift, pos.height)
-        )
-    atpase_pos = ax_r2_1.get_position()
-    ax_r2_1.set_position(
-        (atpase_pos.x0 - left_shift, atpase_pos.y0, atpase_pos.width, atpase_pos.height)
+    kernels = {}
+    for expt in [
+        "WT_3mM_ATP",
+        "G551D_3mM_ATP",
+        "L927P_3mM_ATP",
+        "WT_3mM_ATP_10uM_GLPG1837",
+        "G551D_3mM_ATP_10uM_GLPG1837",
+        "L927P_3mM_ATP_10uM_GLPG1837",
+    ]:
+        Us = torch.load(RES_DIR / expt / MAIN_RES_US_FN, weights_only=True)
+        kernels[expt] = get_Ks_from_Us(Us, verbose=False)
+    fig = make_figure(
+        solventx_curves,
+        relax_curves,
+        epr_df,
+        example_traces,
+        kernels,
+        norm_CI_ppf_one_sided,
     )
-
-    ### panel (a) ###
-    ax_r1_0.text(
-        -0.25,
-        1.007,
-        "High-FRET,\nNBD-dimeric",
-        transform=ax_r1_0.transAxes,
-        ha="left",
-        va="top",
-        fontsize=8,
-    )
-    ax_r1_0.text(
-        0.6,
-        -0.065,
-        "Low-FRET,\nNBD-monomeric",
-        transform=ax_r1_0.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=8,
-    )
-
-    ### panel (b) ###
-    nsteps_example = 1000
-    plot_times = np.arange(nsteps_example + 1) * DT
-
-    df_wt_example = pd.read_csv(DATA_DIR / "WT_3mM_ATP/expt_1.csv", index_col=False)
-    wt_FRET_example = np.array(df_wt_example["Fret_223"].iloc[: nsteps_example + 1])
-    wt_ref_example = np.array(df_wt_example["Ref_223"].iloc[: nsteps_example + 1])
-    del df_wt_example
-
-    df_mut_example = pd.read_csv(DATA_DIR / "G551D_3mM_ATP/expt_4.csv", index_col=False)
-    mut_FRET_example = np.array(df_mut_example["Fret_329"].iloc[: nsteps_example + 1])
-    mut_ref_example = np.array(df_mut_example["Ref_329"].iloc[: nsteps_example + 1])
-    del df_mut_example
-
-    ax_r1_1.plot(plot_times, wt_FRET_example, c="k", alpha=0.25)
-    ax_r1_1.plot(plot_times, wt_ref_example, c="k")
-    ax_r1_1.set_xlim(plot_times[0], plot_times[-1])
-    ax_r1_1.set_ylim(0.0, 0.7)
-    ax_r1_1.set_yticks(0.25 * np.arange(3))
-    ax_r1_1.text(
-        0.99,
-        0.03,
-        "WT",
-        transform=ax_r1_1.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-
-    ax_r1_2.plot(plot_times, mut_FRET_example, c="k", alpha=0.25)
-    ax_r1_2.plot(plot_times, mut_ref_example, c="k")
-    ax_r1_2.set_xlim(plot_times[0], plot_times[-1])
-    ax_r1_2.set_ylim(0.0, 0.7)
-    ax_r1_2.set_yticks(0.25 * np.arange(3))
-    ax_r1_2.text(
-        0.99,
-        0.03,
-        "Mutant (G551D)",
-        transform=ax_r1_2.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-    ax_r1_2.set_xlabel("Time (s)", fontsize=8)
-    r1_trace_positions = [ax.get_position() for ax in [ax_r1_1, ax_r1_2]]
-    fig.text(
-        min(pos.x0 for pos in r1_trace_positions) - 0.07,
-        (
-            min(pos.y0 for pos in r1_trace_positions)
-            + max(pos.y1 for pos in r1_trace_positions)
-        )
-        / 2,
-        "FRET",
-        rotation="vertical",
-        ha="center",
-        va="center",
-        fontsize=8,
-    )
-
-    ### panel (c) ###
-    bar_width = 0.35
-    turnover_color = "k"
-    turnover_group_x = np.array([0, 1])
-    turnover_bar_x = np.array(
-        [
-            turnover_group_x[0] - bar_width / 2,
-            turnover_group_x[0] + bar_width / 2,
-            turnover_group_x[1] - bar_width / 2,
-            turnover_group_x[1] + bar_width / 2,
-        ]
-    )
-    turnover_means = [
-        epr_df.loc[expt]["ATP turnover mean (1 / min)"] / 60 for expt in MUT_EXPTS
-    ]
-    turnover_errs = [
-        norm_CI_ppf_one_sided * epr_df.loc[expt]["ATP turnover SE (1 / min)"] / 60
-        for expt in MUT_EXPTS
-    ]
-    turnover_bars = ax_r2_1.bar(
-        turnover_bar_x,
-        turnover_means,
-        yerr=turnover_errs,
-        width=bar_width,
-        facecolor=to_rgba(turnover_color, 0.25),
-        edgecolor=turnover_color,
-        linewidth=0.5,
-        capsize=3,
-        error_kw={"elinewidth": 0.5, "capthick": 0.5},
-    )
-    ax_r2_1.bar(
-        turnover_bar_x[[1, 3]],
-        np.array(turnover_means)[[1, 3]],
-        width=bar_width,
-        facecolor="none",
-        edgecolor=turnover_color,
-        linewidth=0.5,
-        hatch="////",
-        zorder=turnover_bars[0].get_zorder() + 0.1,
-    )
-    ax_r2_1.set_xticks(turnover_group_x)
-    ax_r2_1.set_xticklabels(["G551D", "L927P"])
-    ax_r2_1.set_ylabel(r"$k_{\mathrm{ATPase}}$ (Hz)", fontsize=8)
-    ax_r2_1.set_ylim(0, 0.2)
-
-    msm_epr_color = "C1"
-    msm_epr_means = np.array(
-        [1e3 * epr_df.loc[expt]["MSM_EPR_mean (kB / s)"] for expt in MUT_EXPTS]
-    )
-    msm_epr_lower = np.array(
-        [1e3 * epr_df.loc[expt]["MSM_EPR_lower (kB / s)"] for expt in MUT_EXPTS]
-    )
-    msm_epr_upper = np.array(
-        [1e3 * epr_df.loc[expt]["MSM_EPR_upper (kB / s)"] for expt in MUT_EXPTS]
-    )
-    msm_epr_bars = ax_r2_2.bar(
-        turnover_bar_x,
-        msm_epr_means,
-        yerr=np.vstack([msm_epr_means - msm_epr_lower, msm_epr_upper - msm_epr_means]),
-        width=bar_width,
-        facecolor=to_rgba(msm_epr_color, 0.25),
-        edgecolor=msm_epr_color,
-        linewidth=0.5,
-        capsize=3,
-        error_kw={"ecolor": msm_epr_color, "elinewidth": 0.5, "capthick": 0.5},
-    )
-    ax_r2_2.bar(
-        turnover_bar_x[[1, 3]],
-        msm_epr_means[[1, 3]],
-        width=bar_width,
-        facecolor="none",
-        edgecolor=msm_epr_color,
-        linewidth=0.5,
-        hatch="////",
-        zorder=msm_epr_bars[0].get_zorder() + 0.1,
-    )
-    ax_r2_2.set_xticks(turnover_group_x)
-    ax_r2_2.set_xticklabels(["G551D", "L927P"])
-    ax_r2_2.set_yticks([0.00, 0.03, 0.06, 0.09])
-    ax_r2_2.set_ylim(0.00, 0.09)
-    ax_r2_2.set_ylabel(r"$\hat{\sigma}_{\mathrm{MSM}}$ (m$k_B$/s)", fontsize=8)
-
-    gme_epr_color = "C0"
-    gme_epr_means = np.array(
-        [1e3 * epr_df.loc[expt]["GME_EPR_mean (kB / s)"] for expt in MUT_EXPTS]
-    )
-    gme_epr_lower = np.array(
-        [1e3 * epr_df.loc[expt]["GME_EPR_lower (kB / s)"] for expt in MUT_EXPTS]
-    )
-    gme_epr_upper = np.array(
-        [1e3 * epr_df.loc[expt]["GME_EPR_upper (kB / s)"] for expt in MUT_EXPTS]
-    )
-    gme_epr_bars = ax_r2_3.bar(
-        turnover_bar_x,
-        gme_epr_means,
-        yerr=np.vstack([gme_epr_means - gme_epr_lower, gme_epr_upper - gme_epr_means]),
-        width=bar_width,
-        facecolor=to_rgba(gme_epr_color, 0.25),
-        edgecolor=gme_epr_color,
-        linewidth=0.5,
-        capsize=3,
-        error_kw={"ecolor": gme_epr_color, "elinewidth": 0.5, "capthick": 0.5},
-    )
-    ax_r2_3.bar(
-        turnover_bar_x[[1, 3]],
-        gme_epr_means[[1, 3]],
-        width=bar_width,
-        facecolor="none",
-        edgecolor=gme_epr_color,
-        linewidth=0.5,
-        hatch="////",
-        zorder=gme_epr_bars[0].get_zorder() + 0.1,
-    )
-    ax_r2_3.set_xticks(turnover_group_x)
-    ax_r2_3.set_xticklabels(["G551D", "L927P"])
-    ax_r2_3.set_yticks(40 * np.arange(4))
-    ax_r2_3.set_ylabel(
-        r"$\hat{\sigma}_{\mathrm{GME}}$ (m$k_B$/s)", fontsize=8, labelpad=0
-    )
-
-    r2_positions = [ax.get_position() for ax in [ax_r2_1, ax_r2_2, ax_r2_3]]
-    r2_xcenter = (
-        min(pos.x0 for pos in r2_positions) + max(pos.x1 for pos in r2_positions)
-    ) / 2
-    r2_ybottom = min(pos.y0 for pos in r2_positions)
-    fig.legend(
-        handles=[
-            Patch(facecolor="white", edgecolor="k", linewidth=0.5, label="Apo"),
-            Patch(
-                facecolor="white",
-                edgecolor="k",
-                linewidth=0.5,
-                hatch="////",
-                label="GLPG1837",
-            ),
-        ],
-        loc="upper center",
-        bbox_to_anchor=(r2_xcenter, r2_ybottom - 0.025),
-        ncols=2,
-        fontsize=8,
-        frameon=False,
-        handlelength=1.0,
-        columnspacing=1.0,
-    )
-
-    ### panel (d) ###
-    plot_Ks_lagtimes = np.arange(1, N_LAGS_TOTAL) * DT
-
-    def _plot_kernels(
-        ax: Axes, expt: str, linestyle: str, label: str | None = None
-    ) -> None:
-        Us_fn = RES_DIR / expt / MAIN_RES_US_FN
-        Us = torch.load(Us_fn, weights_only=True)
-        Ks = get_Ks_from_Us(Us, verbose=False)
-        ax.plot(
-            plot_Ks_lagtimes,
-            Ks.reshape(Ks.shape[0], -1)[1:].cpu(),
-            color="C0",
-            linewidth=0.5,
-            linestyle=linestyle,
-            label=label,
-        )
-
-    _plot_kernels(ax_r3_0, "WT_3mM_ATP", "-")
-    _plot_kernels(ax_r3_0, "G551D_3mM_ATP", ":")
-    _plot_kernels(ax_r3_0, "L927P_3mM_ATP", "--")
-    ax_r3_0.axvline(
-        x=N_LAGS_TRUNC * DT, linestyle="--", label="Cutoff", color="k", linewidth=0.5
-    )
-    ax_r3_0.set_xlim(plot_Ks_lagtimes[0], plot_Ks_lagtimes[-1])
-    ax_r3_0.set_ylim(-1e-2, 1e-2)
-    ax_r3_0.text(
-        0.96,
-        0.1,
-        "Apo",
-        transform=ax_r3_0.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-    ax_r3_0.legend(
-        handles=[
-            Line2D([0], [0], color="k", linestyle="--", linewidth=0.5, label="Cutoff"),
-            Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5, label="WT"),
-        ],
-        loc="upper right",
-        ncols=2,
-        fontsize=6,
-        frameon=False,
-        handlelength=1.5,
-        columnspacing=0.8,
-    )
-
-    _plot_kernels(ax_r3_1, "WT_3mM_ATP_10uM_GLPG1837", "-")
-    _plot_kernels(ax_r3_1, "G551D_3mM_ATP_10uM_GLPG1837", ":")
-    _plot_kernels(ax_r3_1, "L927P_3mM_ATP_10uM_GLPG1837", "--")
-    ax_r3_1.axvline(
-        x=N_LAGS_TRUNC * DT, linestyle="--", label="Cutoff", color="k", linewidth=0.5
-    )
-    ax_r3_1.set_xlim(plot_Ks_lagtimes[0], plot_Ks_lagtimes[-1])
-    ax_r3_1.set_ylim(-1e-2, 1e-2)
-    ax_r3_1.text(
-        0.96,
-        0.1,
-        r"GLPG1837",
-        transform=ax_r3_1.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-    ax_r3_1.set_xlabel(r"Delay n$\tau$ (s)", fontsize=8)
-    ax_r3_1.set_ylabel(r"$\hat{K}_{ij}^{(n)}$", fontsize=8, labelpad=0)
-    ax_r3_1.yaxis.set_label_coords(-0.2, 0.975)
-    ax_r3_1.set_xticks(0.1 + 0.6 * np.arange(7))
-    ax_r3_1.legend(
-        handles=[
-            Line2D([0], [0], color="C0", linestyle=":", linewidth=0.5, label="G551D"),
-            Line2D([0], [0], color="C0", linestyle="--", linewidth=0.5, label="L927P"),
-        ],
-        loc="upper right",
-        ncols=2,
-        fontsize=6,
-        frameon=False,
-        handlelength=1.5,
-        columnspacing=0.8,
-    )
-
-    ### panel (e) ###
-    ax_r3_2.plot(solventx_curves["expt_times"], solventx_curves["expt_means"], c="k")
-    ax_r3_2.fill_between(
-        solventx_curves["expt_times"],
-        solventx_curves["expt_lower"],
-        solventx_curves["expt_upper"],
-        color="k",
-        alpha=0.25,
-    )
-    ax_r3_2.plot(solventx_curves["model_times"], solventx_curves["msm_means"], c="C1")
-    ax_r3_2.fill_between(
-        solventx_curves["model_times"],
-        solventx_curves["msm_lower"],
-        solventx_curves["msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r3_2.plot(solventx_curves["model_times"], solventx_curves["gme_means"], c="C0")
-    ax_r3_2.fill_between(
-        solventx_curves["model_times"],
-        solventx_curves["gme_lower"],
-        solventx_curves["gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r3_2.set_xlim(0.0, solventx_curves["expt_times"][-1])
-    ax_r3_2.set_ylim(0.56, 0.84)
-    ax_r3_2.set_xlabel("Time from solvent exchange (s)", fontsize=8)
-    ax_r3_2.set_ylabel("Dimer fraction", fontsize=8, labelpad=0)
-    ax_r3_2.yaxis.set_label_coords(-0.17, 0.42)
-    ax_r3_2.legend(
-        handles=[
-            (
-                Patch(facecolor="k", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="k", linestyle="-", linewidth=0.5),
-            ),
-            (
-                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C1", linestyle="-", linewidth=0.5),
-            ),
-            (
-                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5),
-            ),
-        ],
-        labels=["Experiment (0.95 CI)", "MSM (0.95 CI)", "GME (0.95 CI)"],
-        loc="upper left",
-        fontsize=6,
-        frameon=False,
-        handlelength=1.0,
-        handler_map={tuple: HandlerTuple(ndivide=1)},
-    )
-
-    ### panel (f) ###
-    relax_times = np.arange(NSTEPS_RELAX + 1) * DT
-
-    # WT models
-    ax_r4_0.plot(relax_times, relax_curves["WT_3mM_ATP_msm_means"], c="C1")
-    ax_r4_0.fill_between(
-        relax_times,
-        relax_curves["WT_3mM_ATP_msm_lower"],
-        relax_curves["WT_3mM_ATP_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_0.plot(relax_times, relax_curves["WT_3mM_ATP_gme_means"], c="C0")
-    ax_r4_0.fill_between(
-        relax_times,
-        relax_curves["WT_3mM_ATP_gme_lower"],
-        relax_curves["WT_3mM_ATP_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_0.plot(
-        relax_times,
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_msm_means"],
-        c="C1",
-        linestyle="-.",
-    )
-    ax_r4_0.fill_between(
-        relax_times,
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_msm_lower"],
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_0.plot(
-        relax_times,
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_gme_means"],
-        c="C0",
-        linestyle="-.",
-    )
-    ax_r4_0.fill_between(
-        relax_times,
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_gme_lower"],
-        relax_curves["WT_3mM_ATP_10uM_GLPG1837_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_0.set_xlim(relax_times[0], relax_times[-1])
-    ax_r4_0.set_ylim(0.0, 1.0)
-    ax_r4_0.set_xlabel("Time (s)", fontsize=8)
-    ax_r4_0.yaxis.set_label_coords(-0.275, 0.0)
-    ax_r4_0.set_ylabel("Dimer fraction", fontsize=8, labelpad=0)
-    ax_r4_0.text(
-        0.98,
-        0.02,
-        "WT",
-        transform=ax_r4_0.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-
-    # G551D models
-    ax_r4_1.plot(relax_times, relax_curves["G551D_3mM_ATP_msm_means"], c="C1")
-    ax_r4_1.fill_between(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_msm_lower"],
-        relax_curves["G551D_3mM_ATP_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_1.plot(relax_times, relax_curves["G551D_3mM_ATP_gme_means"], c="C0")
-    ax_r4_1.fill_between(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_gme_lower"],
-        relax_curves["G551D_3mM_ATP_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_1.plot(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_msm_means"],
-        c="C1",
-        linestyle="-.",
-    )
-    ax_r4_1.fill_between(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_msm_lower"],
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_1.plot(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_gme_means"],
-        c="C0",
-        linestyle="-.",
-    )
-    ax_r4_1.fill_between(
-        relax_times,
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_gme_lower"],
-        relax_curves["G551D_3mM_ATP_10uM_GLPG1837_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_1.set_xlim(relax_times[0], relax_times[-1])
-    ax_r4_1.set_xlabel("Time (s)", fontsize=8)
-    ax_r4_1.text(
-        0.98,
-        0.02,
-        "G551D",
-        transform=ax_r4_1.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-    ax_r4_1.legend(
-        handles=[
-            (
-                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C1", linestyle="-", linewidth=0.5),
-            ),
-            (
-                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C0", linestyle="-", linewidth=0.5),
-            ),
-            (
-                Patch(facecolor="C1", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C1", linestyle="-.", linewidth=0.5),
-            ),
-            (
-                Patch(facecolor="C0", edgecolor="none", alpha=0.25),
-                Line2D([0], [0], color="C0", linestyle="-.", linewidth=0.5),
-            ),
-        ],
-        labels=[
-            "Apo MSM (0.95 CI)",
-            "Apo GME (0.95 CI)",
-            "GLPG1837 MSM (0.95 CI)",
-            "GLPG1837 GME (0.95 CI)",
-        ],
-        loc="upper center",
-        fontsize=6,
-        frameon=False,
-        handlelength=1.0,
-        handler_map={tuple: HandlerTuple(ndivide=1)},
-    )
-
-    # L927P models
-    ax_r4_2.plot(relax_times, relax_curves["L927P_3mM_ATP_msm_means"], c="C1")
-    ax_r4_2.fill_between(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_msm_lower"],
-        relax_curves["L927P_3mM_ATP_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_2.plot(relax_times, relax_curves["L927P_3mM_ATP_gme_means"], c="C0")
-    ax_r4_2.fill_between(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_gme_lower"],
-        relax_curves["L927P_3mM_ATP_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_2.plot(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_msm_means"],
-        c="C1",
-        linestyle="-.",
-    )
-    ax_r4_2.fill_between(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_msm_lower"],
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_msm_upper"],
-        color="C1",
-        alpha=0.25,
-    )
-    ax_r4_2.plot(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_gme_means"],
-        c="C0",
-        linestyle="-.",
-    )
-    ax_r4_2.fill_between(
-        relax_times,
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_gme_lower"],
-        relax_curves["L927P_3mM_ATP_10uM_GLPG1837_gme_upper"],
-        color="C0",
-        alpha=0.25,
-    )
-    ax_r4_2.set_xlim(relax_times[0], relax_times[-1])
-    ax_r4_2.set_xlabel("Time (s)", fontsize=8)
-    ax_r4_2.text(
-        0.98,
-        0.02,
-        "L927P",
-        transform=ax_r4_2.transAxes,
-        ha="right",
-        va="bottom",
-        fontsize=6,
-    )
-
-    ### annotations ###
-    ax_r1_0.text(
-        -0.42, 1.01, "(a)", transform=ax_r1_0.transAxes, ha="left", va="top", fontsize=8
-    )
-    ax_r1_1.text(
-        -0.17, 1.07, "(b)", transform=ax_r1_1.transAxes, ha="left", va="top", fontsize=8
-    )
-    ax_r2_1.text(
-        -0.77, 1.07, "(c)", transform=ax_r2_1.transAxes, ha="left", va="top", fontsize=8
-    )
-    ax_r3_0.text(
-        -0.28, 1.08, "(d)", transform=ax_r3_0.transAxes, ha="left", va="top", fontsize=8
-    )
-    ax_r3_2.text(
-        -0.24, 1.04, "(e)", transform=ax_r3_2.transAxes, ha="left", va="top", fontsize=8
-    )
-    ax_r4_0.text(
-        -0.39, 1.1, "(f)", transform=ax_r4_0.transAxes, ha="left", va="top", fontsize=8
-    )
-
-    # Equalize the gaps from each preceding panel to the irreversibility ylabel.
-    fig.draw_without_rendering()
-    inv_fig = fig.transFigure.inverted()
-    msm_label_bbox = ax_r2_2.yaxis.label.get_window_extent().transformed(inv_fig)
-    gme_label_bbox = ax_r2_3.yaxis.label.get_window_extent().transformed(inv_fig)
-    msm_pos = ax_r2_2.get_position()
-    msm_label_gap = msm_label_bbox.x0 - ax_r2_1.get_position().x1
-    gme_label_gap = gme_label_bbox.x0 - msm_pos.x1
-    msm_shift = (gme_label_gap - msm_label_gap) / 2
-    ax_r2_2.set_position(
-        (msm_pos.x0 + msm_shift, msm_pos.y0, msm_pos.width, msm_pos.height)
-    )
-
-    # Save directly to avoid pyplot's extra Agg redraw, which requires dvipng.
     fig.savefig(RES_DIR / FIG_FN, bbox_inches="tight")
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    main()
