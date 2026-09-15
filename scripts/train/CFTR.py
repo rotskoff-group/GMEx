@@ -57,20 +57,20 @@ MAIN_RES_US_MD_FN = (
     "CFTR-L40-NZ-Us-metadata.json"  # filename to save metadata for preceding
 )
 BOOTSTRAP_US_FN = (
-    "CFTR-L16-NZ-Us-BS*.pt"  # filename to save bootstrap transition matrices
+    "CFTR-L16-NZ-Us-BS{bs}.pt"  # filename to save bootstrap transition matrices
 )
 BOOTSTRAP_US_MD_FN = (
-    "CFTR-L16-NZ-Us-BS*-metadata.json"  # filename to save metadata for preceding
+    "CFTR-L16-NZ-Us-BS{bs}-metadata.json"  # filename to save metadata for preceding
 )
 MAIN_RES_GS_FN = "CFTR-L2-TCL-Gs.pt"  # filename to save mean TCL-GME-DT propagators
 MAIN_RES_GS_MD_FN = (
     "CFTR-L2-TCL-Gs-metadata.json"  # filename to save metadata for preceding
 )
 BOOTSTRAP_GS_FN = (
-    "CFTR-L2-TCL-Gs-BS*.pt"  # filename to save bootstrap TCL-GME-DT propagators
+    "CFTR-L2-TCL-Gs-BS{bs}.pt"  # filename to save bootstrap TCL-GME-DT propagators
 )
 BOOTSTRAP_GS_MD_FN = (
-    "CFTR-L2-TCL-Gs-BS*-metadata.json"  # filename to save metadata for preceding
+    "CFTR-L2-TCL-Gs-BS{bs}-metadata.json"  # filename to save metadata for preceding
 )
 
 EXPTS = [
@@ -213,8 +213,8 @@ if __name__ == "__main__":
             lim_dist = torch.diag(Cs[0]) / Cs[0].sum()
 
             Us, u_info = _get_Us(Cs, lim_dist, False)
-            Us_fn = BOOTSTRAP_US_FN.replace("*", str(i))
-            Us_metadata_fn = BOOTSTRAP_US_MD_FN.replace("*", str(i))
+            Us_fn = BOOTSTRAP_US_FN.format(bs=str(i))
+            Us_metadata_fn = BOOTSTRAP_US_MD_FN.format(bs=str(i))
             torch.save(Us, bootstrap_dir / Us_fn)
             with open(bootstrap_dir / Us_metadata_fn, "w") as f:
                 json.dump(u_info, f)
@@ -226,8 +226,8 @@ if __name__ == "__main__":
                 (Us[::lag_stride][:2], checkpoint_info),
                 False,
             )
-            Gs_fn = BOOTSTRAP_GS_FN.replace("*", str(i))
-            Gs_metadata_fn = BOOTSTRAP_GS_MD_FN.replace("*", str(i))
+            Gs_fn = BOOTSTRAP_GS_FN.format(bs=str(i))
+            Gs_metadata_fn = BOOTSTRAP_GS_MD_FN.format(bs=str(i))
             torch.save(Gs, bootstrap_dir / Gs_fn)
             with open(bootstrap_dir / Gs_metadata_fn, "w") as f:
                 json.dump(g_info, f)

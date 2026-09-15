@@ -63,10 +63,10 @@ MAIN_RES_MD_FN = (
 )
 BOOTSTRAP_DIR = RES_DIR / "bootstraps"  # directory for saving bootstrap results
 BOOTSTRAP_GS_FN = (
-    "HP35-M3-L32-TCL-Gs-BS*.pt"  # filename to save bootstrap TCL-GME-DT propagators
+    "HP35-M3-L32-TCL-Gs-BS{bs}.pt"  # filename to save bootstrap TCL-GME-DT propagators
 )
 BOOTSTRAP_MD_FN = (
-    "HP35-M3-L32-TCL-Gs-BS*-metadata.json"  # filename to save metadata for preceding
+    "HP35-M3-L32-TCL-Gs-BS{bs}-metadata.json"  # filename to save metadata for preceding
 )
 
 
@@ -157,8 +157,8 @@ if __name__ == "__main__":
             ),
         )
 
-        Gs_fn = BOOTSTRAP_GS_FN.replace("*", str(i))
-        metadata_fn = BOOTSTRAP_MD_FN.replace("*", str(i))
+        Gs_fn = BOOTSTRAP_GS_FN.format(bs=str(i))
+        metadata_fn = BOOTSTRAP_MD_FN.format(bs=str(i))
         torch.save(Gs, BOOTSTRAP_DIR / Gs_fn)
         with open(BOOTSTRAP_DIR / metadata_fn, "w") as f:
             json.dump(info, f)

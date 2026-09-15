@@ -57,8 +57,8 @@ MAIN_RES_GS_FN = (
 )
 MAIN_RES_MD_FN = "BMF1-ATP-3mM-M6-L16-TCL-Gs-metadata.json"  # filename to save metadata for preceding
 BOOTSTRAP_DIR = RES_DIR / "bootstraps"  # directory for saving bootstrap results
-BOOTSTRAP_GS_FN = "BMF1-ATP-3mM-M6-L5-TCL-Gs-BS*.pt"  # filename to save bootstrap TCL-GME-DT propagators
-BOOTSTRAP_MD_FN = "BMF1-ATP-3mM-M6-L5-TCL-Gs-BS*-metadata.json"  # filename to save metadata for preceding
+BOOTSTRAP_GS_FN = "BMF1-ATP-3mM-M6-L5-TCL-Gs-BS{bs}.pt"  # filename to save bootstrap TCL-GME-DT propagators
+BOOTSTRAP_MD_FN = "BMF1-ATP-3mM-M6-L5-TCL-Gs-BS{bs}-metadata.json"  # filename to save metadata for preceding
 
 
 if __name__ == "__main__":
@@ -140,8 +140,8 @@ if __name__ == "__main__":
             verbose=False,
         )
 
-        Gs_fn = BOOTSTRAP_GS_FN.replace("*", str(i))
-        metadata_fn = BOOTSTRAP_MD_FN.replace("*", str(i))
+        Gs_fn = BOOTSTRAP_GS_FN.format(bs=str(i))
+        metadata_fn = BOOTSTRAP_MD_FN.format(bs=str(i))
         torch.save(Gs, BOOTSTRAP_DIR / Gs_fn)
         with open(BOOTSTRAP_DIR / metadata_fn, "w") as f:
             json.dump(info, f)

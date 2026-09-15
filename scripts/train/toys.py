@@ -53,10 +53,10 @@ LS_UPDATE = 0.5  # factor by which to change learning rate per line-search itera
 DATA_DIR = get_data_dir() / "toys"
 RES_DIR = get_results_dir() / "toys"
 TOYNAMES = ["easy", "hard"]
-REP_US_FN = "toy-Us-rep*.pt"
-REP_US_MD_FN = "toy-Us-rep*-metadata.json"
-REP_GS_FN = "toy-Gs-rep*.pt"
-REP_GS_MD_FN = "toy-Gs-rep*-metadata.json"
+REP_US_FN = "toy-Us-rep{rep}.pt"
+REP_US_MD_FN = "toy-Us-rep{rep}-metadata.json"
+REP_GS_FN = "toy-Gs-rep{rep}.pt"
+REP_GS_MD_FN = "toy-Gs-rep{rep}-metadata.json"
 
 
 ### HELPER ###
@@ -124,8 +124,8 @@ if __name__ == "__main__":
                         reversible=REVERSIBLE,
                         verbose=False,
                     )
-                    torch.save(Us, ndir / REP_US_FN.replace("*", str(i)))
-                    with open(ndir / REP_US_MD_FN.replace("*", str(i)), "w") as f:
+                    torch.save(Us, ndir / REP_US_FN.format(rep=str(i)))
+                    with open(ndir / REP_US_MD_FN.format(rep=str(i)), "w") as f:
                         json.dump(Us_info, f)
                     del Us, Us_info
 
@@ -153,8 +153,8 @@ if __name__ == "__main__":
                             bar.set_postfix({"rep": i, **postfix})
                         ),
                     )
-                    torch.save(Gs, ndir / REP_GS_FN.replace("*", str(i)))
-                    with open(ndir / REP_GS_MD_FN.replace("*", str(i)), "w") as f:
+                    torch.save(Gs, ndir / REP_GS_FN.format(rep=str(i)))
+                    with open(ndir / REP_GS_MD_FN.format(rep=str(i)), "w") as f:
                         json.dump(Gs_info, f)
                     del Gs, Gs_info
 

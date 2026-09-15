@@ -15,6 +15,7 @@ __pycache__/
 .env.*
 
 # scratch
+*tmp*
 scratch/
 lightning_logs/
 results/
