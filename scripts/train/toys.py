@@ -1,9 +1,9 @@
 """GMEx/scripts/train/toys.py
 
 Train DTGME models of a toy Markov jump process on a four-state cycle.
-The hard toy lacks separation of timescales:
+The adversarial toy lacks separation of timescales:
 all its counterclockwise and clockwise rates are respectively 1.0 and 0.5.
-The easy toy has separation of timescales:
+The schematic toy has separation of timescales:
 only its unobserved counterclockwise and clockwise rate are respectively 1.0 and 0.5.
 Its observed counterclockwise and clockwise rates are respectively 0.25 and 0.125.
 States 2 and 3 are coarse-grained together in both toys, leaving states 0, 1, and 2U3.
@@ -52,7 +52,7 @@ LS_UPDATE = 0.5  # factor by which to change learning rate per line-search itera
 
 DATA_DIR = get_data_dir() / "toys"
 RES_DIR = get_results_dir() / "toys"
-TOYNAMES = ["easy", "hard"]
+TOYNAMES = ["schematic", "adversarial"]
 REP_US_FN = "toy-Us-rep{rep}.pt"
 REP_US_MD_FN = "toy-Us-rep{rep}-metadata.json"
 REP_GS_FN = "toy-Gs-rep{rep}.pt"

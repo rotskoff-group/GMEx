@@ -32,7 +32,7 @@ N_REPS = 10
 
 DATA_DIR = get_data_dir() / "toys"
 RES_DIR = get_results_dir() / "toys"
-ADVERSARIAL_EXAMPLE_FN = "adversarial-example.pdf"
+ADVERSARIAL_EXAMPLE_FN = "adversarial.pdf"
 
 
 def make_figure(
@@ -261,10 +261,10 @@ def make_figure(
 
 
 def main() -> None:
-    """Load the hard toy results and save the figure."""
+    """Load the adversarial toy results and save the figure."""
     apply_plot_style(r"\usepackage{amsfonts,amssymb}")
     summary = load_toy_summary(
-        DATA_DIR / "hard", RES_DIR / "hard", N_STEPS, N_LAGS_TRUNC, N_REPS
+        DATA_DIR / "adversarial", RES_DIR / "adversarial", N_STEPS, N_LAGS_TRUNC, N_REPS
     )
     fig = make_figure(summary, N_STEPS, N_LAGS_TRUNC, CI_PCT, N_REPS)
     fig.savefig(RES_DIR / ADVERSARIAL_EXAMPLE_FN, bbox_inches="tight")

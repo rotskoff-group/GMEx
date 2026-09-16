@@ -543,7 +543,7 @@ def make_figure(
     ci_pct: float,
     n_reps: int,
 ) -> Figure:
-    """Draw easy-toy schematic.
+    """Draw toy schematic.
 
     Parameters
     ----------
@@ -1302,10 +1302,10 @@ def make_figure(
 
 
 def main() -> None:
-    """Load the easy toy results and save the figure."""
+    """Load the schematic toy results and save the figure."""
     apply_plot_style(r"\usepackage{amsfonts,amssymb}")
     summary = load_toy_summary(
-        DATA_DIR / "easy", RES_DIR / "easy", N_STEPS, N_LAGS_TRUNC, N_REPS
+        DATA_DIR / "schematic", RES_DIR / "schematic", N_STEPS, N_LAGS_TRUNC, N_REPS
     )
     fig = make_figure(summary, N_STEPS, N_LAGS_TRUNC, CI_PCT, N_REPS)
     fig.savefig(RES_DIR / SCHEME_FN, bbox_inches="tight")
