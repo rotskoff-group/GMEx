@@ -1,6 +1,7 @@
-"""scripts/preprocess/toys.py
+"""scripts/preprocess/toys_original.py
 
-Simulate toy Markov jump processes on four-state cycles.
+Script for pre-revision toy-model data generation.
+Simulates toy Markov jump processes on four-state cycles.
 The adversarial toy lacks separation of timescales:
 all its counterclockwise and clockwise rates are respectively 1.0 and 0.5.
 The schematic toy has separation of timescales:
@@ -55,7 +56,7 @@ RATES: dict[str, torch.Tensor] = {
 }
 GROUPS = [[0], [1], [2, 3]]  # states 2 and 3 are coarse-grained together
 
-DATA_DIR = get_data_dir() / "toys"
+DATA_DIR = get_data_dir() / "toys_original"
 TRUE_US_FN = "toy-Us-true.pt"
 TRUE_KS_FN = "toy-Ks-true.pt"  # computed analytically
 TRUE_GS_FN = "toy-Gs-true.pt"

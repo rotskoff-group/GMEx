@@ -1,5 +1,7 @@
-"""GMEx/scripts/train/toys.py
+"""GMEx/scripts/train/toys_original.py
 
+GME models parameterized on original (pre-revision) toy-model data,
+including added naive TCL propagator estimates.
 Train DTGME models of a toy Markov jump process on a four-state cycle.
 The adversarial toy lacks separation of timescales:
 all its counterclockwise and clockwise rates are respectively 1.0 and 0.5.
@@ -50,13 +52,14 @@ ARMIJO = 1e-9  # Armijo line-search improvement coefficient for mirror descent (
 ARMIJO_PROJ = 1e-4  # Armijo line-search improvement coefficient for projection (ignored as REVERSIBLE == False)
 LS_UPDATE = 0.5  # factor by which to change learning rate per line-search iteration (ignored as LINE_SEARCH == False)
 
-DATA_DIR = get_data_dir() / "toys"
-RES_DIR = get_results_dir() / "toys"
+DATA_DIR = get_data_dir() / "toys_original"
+RES_DIR = get_results_dir() / "toys_original"
 TOYNAMES = ["schematic", "adversarial"]
 REP_US_FN = "toy-Us-rep{rep}.pt"
 REP_US_MD_FN = "toy-Us-rep{rep}-metadata.json"
 REP_GS_FN = "toy-Gs-rep{rep}.pt"
 REP_GS_MD_FN = "toy-Gs-rep{rep}-metadata.json"
+REP_GS_NAIVE_FN = "toy-Gs-naive-rep{rep}.pt"
 
 
 ### HELPER ###
@@ -157,5 +160,16 @@ if __name__ == "__main__":
                     with open(ndir / REP_GS_MD_FN.format(rep=str(i)), "w") as f:
                         json.dump(Gs_info, f)
                     del Gs, Gs_info
+
+                    Us_naive = Cs / Cs.sum(dim=1, keepdim=True)
+                    Gs_naive = torch.empty_like(Us_naive)
+                    Gs_naive[0] = torch.eye(
+                        Us_naive.shape[-1], dtype=Us_naive.dtype, device=Us_naive.device
+                    )
+                    Gs_naive[1:] = torch.linalg.lstsq(
+                        Us_naive[:-1].mT, Us_naive[1:].mT, driver="gelss"
+                    ).solution.mT
+                    torch.save(Gs_naive, ndir / REP_GS_NAIVE_FN.format(rep=str(i)))
+                    del Us_naive, Gs_naive
 
     print(f"Toy-model results saved to {RES_DIR!s}")

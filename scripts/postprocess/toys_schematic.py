@@ -40,8 +40,8 @@ N_LAGS_TRUNC = 3
 CI_PCT = 0.95
 N_REPS = 10
 
-DATA_DIR = get_data_dir() / "toys"
-RES_DIR = get_results_dir() / "toys"
+DATA_DIR = get_data_dir() / "toys_original"
+RES_DIR = get_results_dir() / "toys_original"
 SCHEME_FN = "schematic.pdf"
 
 

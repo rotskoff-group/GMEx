@@ -11,7 +11,7 @@
 # TCL-GME-DT propgators and NZ-GME-DT memory kernels are analytically accessible.
 # This script takes about 8 hrs to run.
 
-python3 scripts/preprocess/toys.py
-python3 scripts/train/toys.py
+python3 scripts/preprocess/toys_original.py
+python3 scripts/train/toys_original.py
 python3 scripts/postprocess/toys_schematic.py
 python3 scripts/postprocess/toys_adversarial.py
