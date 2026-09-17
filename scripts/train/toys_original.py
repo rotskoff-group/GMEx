@@ -17,7 +17,6 @@ This script takes about 8 hrs to run.
 import json
 from warnings import catch_warnings, simplefilter, warn
 
-import numpy as np
 import torch
 from tqdm import tqdm
 
@@ -28,6 +27,7 @@ from gmex.utils import (
     get_results_dir,
     get_split,
     load_times_macrostates,
+    n_power10_tag,
 )
 
 ### CONFIGURATIONS ###
@@ -54,7 +54,7 @@ LS_UPDATE = 0.5  # factor by which to change learning rate per line-search itera
 
 DATA_DIR = get_data_dir() / "toys_original"
 RES_DIR = get_results_dir() / "toys_original"
-TOYNAMES = ["schematic", "adversarial"]
+TOY_NAMES = ["schematic", "adversarial"]
 REP_US_FN = "toy-Us-rep{rep}.pt"
 REP_US_MD_FN = "toy-Us-rep{rep}-metadata.json"
 REP_GS_FN = "toy-Gs-rep{rep}.pt"
@@ -62,26 +62,17 @@ REP_GS_MD_FN = "toy-Gs-rep{rep}-metadata.json"
 REP_GS_NAIVE_FN = "toy-Gs-naive-rep{rep}.pt"
 
 
-### HELPER ###
-def _n_power10_tag(n: int) -> str:
-    """Convert powers of ten like int(1e2) -> 'N1e2'."""
-    p = int(np.log10(n))
-    if 10**p != n:
-        raise ValueError(f"Expected an integer power of ten, got {n}.")
-    return f"N1e{p}"
-
-
 if __name__ == "__main__":
     ### SETUP ###
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    for toyname in TOYNAMES:
-        datadir = DATA_DIR / str(toyname)
+    for toy_name in TOY_NAMES:
+        datadir = DATA_DIR / str(toy_name)
         dt, _, _, trajs, nmacro = load_times_macrostates(datadir, device=device)
         assert dt is not None
         assert trajs is not None
-        resdir = RES_DIR / str(toyname)
+        resdir = RES_DIR / str(toy_name)
         for n in N_STEPS:  # iterate over sample sizes
-            ndir = resdir / _n_power10_tag(n)
+            ndir = resdir / n_power10_tag(n)
             ndir.mkdir(parents=True, exist_ok=True)
 
             ### GME PARAMETERIZATION ###

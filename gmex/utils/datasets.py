@@ -722,3 +722,27 @@ def load_times_macrostates(
     )
 
     return dt, times, macrostates, data, len(expected_macrostates)
+
+
+def n_power10_tag(n: int) -> str:
+    """Convert a power-of-ten sample size to its result-directory tag.
+
+    Parameter
+    ---------
+    n : int
+        Sample size, such as `100`.
+
+    Returns
+    -------
+    tag : str
+        Directory tag, such as `"N1e2"`.
+
+    Raises
+    ------
+    ValueError
+        If sample size is not an integer power of ten.
+    """
+    power = int(np.log10(n))
+    if 10**power != n:
+        raise ValueError(f"Expected integer power of ten, got {n}.")
+    return f"N1e{power}"

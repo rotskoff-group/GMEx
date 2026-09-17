@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from utils import artist_bbox_in_figure, bbox_center, legend_unique, matching_paths
 
 from gmex.nakajima_zwanzig import get_Ks_from_Us
-from gmex.utils import load_times_macrostates
+from gmex.utils import load_times_macrostates, n_power10_tag
 
 
 class ToySummary(TypedDict):
@@ -84,30 +84,6 @@ class CycleDrawing:
     side_length: float
     outer_offset: float
     outer_trim: float
-
-
-def _n_power10_tag(n: int) -> str:
-    """Convert a power-of-ten sample size to its result-directory tag.
-
-    Parameter
-    ---------
-    n : int
-        Sample size, such as `100`.
-
-    Returns
-    -------
-    tag : str
-        Directory tag, such as `"N1e2"`.
-
-    Raises
-    ------
-    ValueError
-        If sample size is not an integer power of ten.
-    """
-    power = int(np.log10(n))
-    if 10**power != n:
-        raise ValueError(f"Expected integer power of ten, got {n}.")
-    return f"N1e{power}"
 
 
 def _replicate_operator_errors(
@@ -214,7 +190,7 @@ def load_toy_summary(
 
     for i, n in enumerate(n_steps):
         U_errors, K_errors, G_errors = _replicate_operator_errors(
-            result_dir / _n_power10_tag(n),
+            result_dir / n_power10_tag(n),
             Us_true,
             Ks_analytic,
             Gs_true,
