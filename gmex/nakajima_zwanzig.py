@@ -20,7 +20,7 @@ class NakajimaZwanzigGME:
     """Nakajima-Zwanzig generalized master equation."""
 
     @torch.no_grad()
-    def __init__(self):
+    def __init__(self) -> None:
         pass
 
     @staticmethod
@@ -90,7 +90,7 @@ class GroundTruthNZGME(NakajimaZwanzigGME):
     """
 
     @torch.no_grad()
-    def __init__(self, process: MarkovProcess, groups: list):
+    def __init__(self, process: MarkovProcess, groups: list) -> None:
         self.process = process
         self.device = self.process.device
         validate_groups(self.process.n_states, groups)
@@ -142,7 +142,7 @@ class DiscreteTimeGroundTruthNZGME(GroundTruthNZGME):
     """
 
     @torch.no_grad()
-    def __init__(self, process: MarkovProcess, groups: list):
+    def __init__(self, process: MarkovProcess, groups: list) -> None:
         super().__init__(process, groups)
         if isinstance(self.process, MarkovChain):
             self.dt = self.process.dt
@@ -298,7 +298,7 @@ class TransferMatrixNZGME(NakajimaZwanzigGME):
     """
 
     @torch.no_grad()
-    def __init__(self, Us: torch.Tensor):
+    def __init__(self, Us: torch.Tensor) -> None:
         assert Us.shape[1] == Us.shape[2], "ps must have same dimensions 1 and 2"
         _, self.n_macrostates, _ = Us.shape
         self.Us = Us
@@ -516,7 +516,7 @@ class EulerNZGME(GroundTruthNZGME):
     """
 
     @torch.no_grad()
-    def __init__(self, mjp: MarkovJumpProcess, groups: list):
+    def __init__(self, mjp: MarkovJumpProcess, groups: list) -> None:
         super().__init__(mjp, groups)
         self.trm = mjp.transition_rate_matrix()
         # Markovian operator of continuous-time GME, (n_macrostates, n_macrostates)

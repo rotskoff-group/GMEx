@@ -77,6 +77,8 @@ if __name__ == "__main__":
 
     ### DATALOADING ###
     dt, _, _, traj, nmacro = load_times_macrostates(DATA_DIR, device=device)
+    assert dt is not None
+    assert traj is not None
     traj = traj[1:]  # drop initial sample: 1,526,041 -> 1,526,040 samples
     data = [
         traj[  # segment trajectory into records

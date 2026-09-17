@@ -69,6 +69,8 @@ if __name__ == "__main__":
 
     ### DATALOADING ###
     dt, _, _, traj, nmacro = load_times_macrostates(DATA_DIR, device=device)
+    assert dt is not None
+    assert traj is not None
     data = [
         traj[  # segment trajectory into records
             i * N_PER_SEG : (i + 1) * N_PER_SEG

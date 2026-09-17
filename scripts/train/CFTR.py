@@ -172,6 +172,7 @@ if __name__ == "__main__":
 
         ### DATALOADING ###
         dt, _, _, data, nmacro = load_times_macrostates(DATA_DIR / expt, device=device)
+        assert dt is not None
         dataset = get_split(dt, data=data, train_frac=1.0, context_length=1)
         assert isinstance(dataset, StateSeqDataset)
 

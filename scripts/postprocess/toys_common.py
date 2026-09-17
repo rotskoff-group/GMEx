@@ -195,6 +195,7 @@ def load_toy_summary(
         Data needed by trajectory, operator, and estimation-error panels.
     """
     _, _, _, data, nmacro = load_times_macrostates(data_dir, "cpu")
+    assert data is not None
     trace = data[0][:101]
     del data  # Release the full trajectories after taking the excerpt.
 

@@ -4,10 +4,19 @@
 
 import math
 from itertools import chain
+from typing import overload
 
 import networkx as nx
 import numpy as np
 import torch
+
+
+@overload
+def coarsen_states(fine_states: torch.Tensor, groups: list) -> torch.Tensor: ...
+
+
+@overload
+def coarsen_states(fine_states: list, groups: list) -> list: ...
 
 
 @torch.no_grad()
@@ -251,7 +260,9 @@ def get_p_micro_given_macro(
 
 
 @torch.no_grad()
-def connected_erdos_renyi(n: int, p: float | None = None, max_tries: int = 1000):
+def connected_erdos_renyi(
+    n: int, p: float | None = None, max_tries: int = 1000
+) -> torch.Tensor:
     """
     Rejection-sample a random connected graph on n labeled nodes.
 
@@ -263,6 +274,11 @@ def connected_erdos_renyi(n: int, p: float | None = None, max_tries: int = 1000)
         Edge probability; percolation threshold log(n) / n by default
     max_tries : int
         Maximum number of attempts.
+
+    Returns
+    -------
+    network : torch.Tensor
+        Rejection-sampled adjacency graph of connected ER network.
     """
     assert n > 1, "Number of nodes must be at least 2."
     if p is None:
@@ -301,7 +317,7 @@ def column_stochastic_lim_dist(L: torch.Tensor) -> torch.Tensor:
 
 
 @torch.no_grad()
-def check_nonnegative_square_matrix(M: torch.Tensor, name: str = "Matrix"):
+def check_nonnegative_square_matrix(M: torch.Tensor, name: str = "Matrix") -> None:
     """Make sure M is a nonnegative square matrix."""
     if M.ndim != 2:
         raise ValueError(f"{name} must be 2D, got shape {tuple(M.shape)}.")

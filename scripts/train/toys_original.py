@@ -77,6 +77,8 @@ if __name__ == "__main__":
     for toyname in TOYNAMES:
         datadir = DATA_DIR / str(toyname)
         dt, _, _, trajs, nmacro = load_times_macrostates(datadir, device=device)
+        assert dt is not None
+        assert trajs is not None
         resdir = RES_DIR / str(toyname)
         for n in N_STEPS:  # iterate over sample sizes
             ndir = resdir / _n_power10_tag(n)

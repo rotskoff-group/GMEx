@@ -6,7 +6,7 @@ import numpy as np
 import torch
 
 
-def np_rng_from_L():
+def np_rng_from_L() -> np.random.Generator:
     """Get np rng from lightning-set global bit-generator state.
     L.seed_everything only seeds traditional np global bit generator.
     It is necessary to get np rng in a complicated way for new np.random.Generator methods.

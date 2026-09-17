@@ -7,7 +7,7 @@ import os
 from math import ceil
 from pathlib import Path
 from random import choices
-from typing import Final
+from typing import Final, Literal, overload
 
 import numpy as np
 import torch
@@ -257,7 +257,7 @@ class MultiSeqDataset(StateSeqDataset):
         states: torch.Tensor | None = None,
         data: list[list[int]] | None = None,
         verbose: bool = False,
-    ):
+    ) -> None:
         super().__init__(
             timestep, context_length, times=times, states=states, data=data
         )
@@ -359,7 +359,7 @@ class SingleSeqDataset(StateSeqDataset):
         states: Tensor | None = None,
         data: list[int] | None = None,
         verbose: bool = False,
-    ):
+    ) -> None:
         super().__init__(
             timestep, context_length, data=data, times=times, states=states
         )
@@ -504,13 +504,46 @@ def get_split(
         raise ValueError("train_frac must be in range (0, 1]")
 
 
+@overload
+def fixed_timestep_resample(
+    times: torch.Tensor,
+    states: torch.Tensor,
+    timestep: float,
+    return_transition_cts: Literal[True] = True,
+) -> tuple[torch.Tensor, torch.Tensor, tuple[int, int]]: ...
+
+
+@overload
+def fixed_timestep_resample(
+    times: torch.Tensor,
+    states: torch.Tensor,
+    timestep: float,
+    return_transition_cts: Literal[False],
+) -> tuple[torch.Tensor, torch.Tensor]: ...
+
+
+@overload
+def fixed_timestep_resample(
+    times: torch.Tensor,
+    states: torch.Tensor,
+    timestep: float,
+    return_transition_cts: bool,
+) -> (
+    tuple[torch.Tensor, torch.Tensor, tuple[int, int]]
+    | tuple[torch.Tensor, torch.Tensor]
+): ...
+
+
 @torch.no_grad()
 def fixed_timestep_resample(
     times: torch.Tensor,
     states: torch.Tensor,
     timestep: float,
     return_transition_cts: bool = True,
-) -> tuple:
+) -> (
+    tuple[torch.Tensor, torch.Tensor, tuple[int, int]]
+    | tuple[torch.Tensor, torch.Tensor]
+):
     """From times and states sampled at possibly irregular intervals,
     produce a fixed timestep trajectory on the timestep grid from 0
     through the largest multiple of timestep not exceeding the final time.
@@ -533,7 +566,7 @@ def fixed_timestep_resample(
         Resampled times.
     new_states : torch.Tensor
         Resampled states.
-    n_transitions : tuple
+    n_transitions : tuple[int, int]
         Raw and resampled transition counts.
     """
     # make sure states and times match
@@ -566,15 +599,14 @@ def fixed_timestep_resample(
         interpolated_trajectory(new_times.cpu().numpy()), dtype=torch.int64
     )
 
-    n_transitions_raw = (states[:-1] != states[1:]).sum().item()
-    n_transitions_resampled = (new_states[:-1] != new_states[1:]).sum().item()
-
+    n_transitions_raw = int((states[:-1] != states[1:]).sum().item())
+    n_transitions_resampled = int((new_states[:-1] != new_states[1:]).sum().item())
     if return_transition_cts:
         return new_times, new_states, (n_transitions_raw, n_transitions_resampled)
     return new_times, new_states
 
 
-def save_metadata(argvars: dict, outfile: Path):
+def save_metadata(argvars: dict, outfile: Path) -> None:
     """Save metadata or hyperparameters.
 
     Parameters
@@ -614,7 +646,9 @@ def get_results_dir() -> Path:
     return Path(os.getenv("GMEX_RESULTS_DIR", Path.cwd() / "results")).resolve()
 
 
-def load_times_macrostates(ds: str | Path, device: str | torch.device) -> tuple:
+def load_times_macrostates(
+    ds: str | Path, device: str | torch.device
+) -> tuple[float | None, torch.Tensor | None, torch.Tensor | None, list | None, int]:
     """Load times and macrostates from saved dataset.
 
     Parameter
@@ -643,6 +677,8 @@ def load_times_macrostates(ds: str | Path, device: str | torch.device) -> tuple:
 
     with open(datadir / METADATA_FN, "r") as f:
         dt = json.load(f)["dt"]  # this can be None
+        if dt is not None:
+            dt = float(dt)
 
     if GROUPS_FN in datafns:
         with open(datadir / GROUPS_FN, "r") as f:
@@ -650,7 +686,7 @@ def load_times_macrostates(ds: str | Path, device: str | torch.device) -> tuple:
 
     if STATE_LIST_FN in datafns:
         with open(datadir / STATE_LIST_FN, "r") as f:
-            data = json.load(f)
+            data: list = json.load(f)
         if GROUPS_FN in datafns:
             data = coarsen_states(data, groups)
         times, macrostates = None, None
@@ -664,9 +700,9 @@ def load_times_macrostates(ds: str | Path, device: str | torch.device) -> tuple:
             )
         expected_macrostates = {i for i in range(max(observed_macrostates) + 1)}
     elif STATE_TENSOR_FN in datafns:
-        microstates = torch.load(datadir / STATE_TENSOR_FN, weights_only=True).to(
-            device
-        )
+        microstates: torch.Tensor = torch.load(
+            datadir / STATE_TENSOR_FN, weights_only=True
+        ).to(device)
         if GROUPS_FN in datafns:
             macrostates = coarsen_states(microstates, groups)
         else:

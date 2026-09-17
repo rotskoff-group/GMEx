@@ -212,7 +212,7 @@ class MirrorDescentStochasticMatrix[
         tol: float = 1e-12,
         min_entry: float = 1e-24,
         reversible: bool = False,
-    ):
+    ) -> None:
         check_nonnegative_square_matrix(C, name="C")
         if C.sum() == 0:
             raise ValueError("Counts cannot total 0.")
@@ -501,7 +501,7 @@ class MirrorDescentU(
         tol: float = 1e-12,
         min_entry: float = 1e-24,
         reversible: bool = False,
-    ):
+    ) -> None:
         super().__init__(C, P, tol=tol, min_entry=min_entry, reversible=reversible)
 
     @torch.no_grad()
@@ -761,7 +761,7 @@ class MirrorDescentG(
         tol: float = 1e-12,
         min_entry: float = 1e-24,
         reversible: bool = False,
-    ):
+    ) -> None:
         if C.shape != U_prev.shape:
             raise ValueError(
                 f"C and U_prev must have the same shape, got {tuple(C.shape)} and {tuple(U_prev.shape)}."

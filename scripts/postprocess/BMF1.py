@@ -618,6 +618,7 @@ if __name__ == "__main__":
     dt_ATPgS, _, _, states_ATPgS, _ = load_times_macrostates(
         "BMF1/ATPgS_1uM", device="cpu"
     )
+    assert dt_ATPgS is not None
     df_ATPgS = pd.read_csv(RAW_FN_ATPgS, sep="\t")
     df_ATPgS["Time"] = df_ATPgS["Frame"] * dt_ATPgS
     df_ATPgS["State"] = states_ATPgS
@@ -625,6 +626,7 @@ if __name__ == "__main__":
 
     ### LOAD 3mM ATP EXPERIMENTAL DATA ###
     dt_ATP, _, _, states_ATP, _ = load_times_macrostates("BMF1/ATP_3mM", device="cpu")
+    assert dt_ATP is not None
     df_ATP = pd.read_csv(RAW_FN_ATP, sep="\t")
     df_ATP["Time"] = df_ATP["Frame"] * dt_ATP
     df_ATP["State"] = states_ATP

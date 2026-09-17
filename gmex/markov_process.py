@@ -42,7 +42,7 @@ class MarkovProcess(ABC):
     n_states: int
 
     @torch.no_grad()
-    def __init__(self, device: str | torch.device | None = None):
+    def __init__(self, device: str | torch.device | None = None) -> None:
         self.device = (
             device
             if device
@@ -51,7 +51,7 @@ class MarkovProcess(ABC):
         )
         self._parameterized = False  # MJP is not initially parameterized
 
-    def _set_parameterized(self):
+    def _set_parameterized(self) -> None:
         """Set the parameterization state to True."""
         if self._parameterized:  # warn if MJP already parameterized
             warn("Parameters overwritten", UserWarning)
@@ -639,7 +639,7 @@ class MarkovJumpProcess(MarkovProcess):
     """
 
     @torch.no_grad()
-    def __init__(self, device: str | torch.device | None = None):
+    def __init__(self, device: str | torch.device | None = None) -> None:
         super().__init__(device=device)
 
     def sample(
@@ -653,7 +653,7 @@ class MarkovJumpProcess(MarkovProcess):
         raise NotImplementedError("Use a child class to sample trajectories.")
 
     @torch.no_grad()
-    def parameterize_from_rates(self, rates: torch.Tensor):
+    def parameterize_from_rates(self, rates: torch.Tensor) -> None:
         """Compute parameters using Eq. (6) from [1].
         As parameters are nonunique, set wells to 0.
         Overwrites existing attributes.
@@ -693,7 +693,7 @@ class MarkovJumpProcess(MarkovProcess):
     @torch.no_grad()
     def parameterize_from_energies(
         self, wells: torch.Tensor, barriers: torch.Tensor, forces: torch.Tensor
-    ):
+    ) -> None:
         """Compute unique parameters using Eq. (6) from [1].
         Overwrites existing attributes.
 
@@ -831,7 +831,7 @@ class GillespieMJP(MarkovJumpProcess):
     """
 
     @torch.no_grad()
-    def __init__(self, device: str | torch.device | None = None):
+    def __init__(self, device: str | torch.device | None = None) -> None:
         super().__init__(device=device)
 
     @torch.no_grad()

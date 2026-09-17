@@ -887,6 +887,8 @@ def test_load_times_macrostates_reads_state_tensor_dataset(
     dt, observed_times, macrostates, data, n_macrostates = load_times_macrostates(
         "tensor_dataset", device=torch.device("cpu")
     )
+    assert observed_times is not None
+    assert macrostates is not None
 
     assert dt == 0.5
     assert torch.equal(observed_times, times)
