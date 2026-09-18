@@ -3,7 +3,7 @@
 GME parameterization on revision toy-model data.
 Uses same rates as `scripts/preprocess/toys_original.py`;
 samples a larger number of short trajectories.
-This script takes about 8 min to run.
+This script takes about 5 min to run.
 """
 
 ### IMPORTS ###
@@ -21,10 +21,11 @@ from gmex.utils import (
     get_split,
     load_times_macrostates,
     n_power10_tag,
+    reshape_trajs,
 )
 
 ### CONFIGURATIONS ###
-N_STEPS = (1000, 10000)  # total observation times
+N_STEPS = (int(1e3), int(1e4))  # total observation times
 N_ITERS = 64
 N_LAGS_TRUNC = 10
 OPTIMIZER: dict[str, Any] = {
@@ -51,73 +52,6 @@ REP_US_MD_FN = "toy-Us-rep{rep}-metadata.json"
 REP_US_NAIVE_FN = "toy-Us-naive-rep{rep}.pt"
 
 
-### HELPER ###
-def _reshape_trajs(
-    setup_name: str, trajs: list[list[int]], n: int
-) -> list[list[list[int]]]:
-    """Reshape data so that zeroth dimension indexes iterations.
-
-    Parameters
-    ----------
-    setup_name : str
-        `"long"` for long single trajectory and `"short"` for many short trajectories.
-    trajs : list[list[int]]
-        Records in iteration order with each iteration's records contiguous.
-        Zeroth dimension indexes records, first dimension indexes times.
-    n : int
-        Desired number of observations per iteration including initial states.
-
-    Returns
-    -------
-    list[list[list[int]]]
-        Data reshaped so that zeroth dimension indexes iterations,
-        first dimension indexes records, and second dimension indexes times.
-
-    Raises
-    ------
-    ValueError
-        If the setup, record layout, or requested observation budget is invalid.
-
-    Notes
-    -----
-    Long trajectories are truncated to the first `n` observations.
-    Complete short trajectories are selected in a block up to `n` total observations.
-    """
-    if setup_name not in ("long", "short"):
-        raise ValueError(
-            f"Unknown setup {setup_name!r}; expected `'long'` or `'short'`."
-        )
-    if n <= 0:
-        raise ValueError("Observation budget `n` must be positive.")
-    if not trajs:
-        raise ValueError("At least one trajectory is required.")
-    if len(trajs) % N_ITERS:
-        raise ValueError(f"Number of records must be divisible by `N_ITERS` {N_ITERS}.")
-
-    max_records_per_iteration = len(trajs) // N_ITERS
-    if setup_name == "long":
-        if max_records_per_iteration != 1:
-            raise ValueError("`'long'` setup requires one trajectory per iteration.")
-        if any(len(traj) < n for traj in trajs):
-            raise ValueError("Observation budget exceeds `'long'` trajectory length.")
-        return [[traj[:n]] for traj in trajs]
-
-    record_length = len(trajs[0])
-    if record_length == 0 or any(len(traj) != record_length for traj in trajs):
-        raise ValueError("Short trajectories must all have same positive length.")
-    if n % record_length:
-        raise ValueError(
-            f"Observation budget `n` must be divisible by `'short'` record length {record_length}."
-        )
-    n_records_per_iteration = n // record_length
-    if n_records_per_iteration > max_records_per_iteration:
-        raise ValueError("Observation budget exceeds available short trajectories.")
-    return [
-        trajs[start : start + n_records_per_iteration]
-        for start in range(0, len(trajs), max_records_per_iteration)
-    ]
-
-
 if __name__ == "__main__":
     ### SETUP ###
     for toy_name in TOY_NAMES:
@@ -131,7 +65,7 @@ if __name__ == "__main__":
             for n in N_STEPS:  # iterate over total observation times
                 ndir = resdir / n_power10_tag(n)
                 ndir.mkdir(parents=True, exist_ok=True)
-                data = _reshape_trajs(str(setup_name), trajs, n)
+                data = reshape_trajs(str(setup_name), trajs, n, N_ITERS)
 
                 sample_iter = tqdm(
                     range(len(data)), desc=f"Samples {n:.0e}", leave=False

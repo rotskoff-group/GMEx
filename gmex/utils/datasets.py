@@ -746,3 +746,71 @@ def n_power10_tag(n: int) -> str:
     if 10**power != n:
         raise ValueError(f"Expected integer power of ten, got {n}.")
     return f"N1e{power}"
+
+
+def reshape_trajs(
+    setup_name: str, trajs: list[list[int]], n_steps: int, n_iters: int
+) -> list[list[list[int]]]:
+    """Reshape data so that zeroth dimension indexes iterations.
+
+    Parameters
+    ----------
+    setup_name : str
+        `"long"` for long single trajectory and `"short"` for many short trajectories.
+    trajs : list[list[int]]
+        Records in iteration order with each iteration's records contiguous.
+        Zeroth dimension indexes records, first dimension indexes times.
+    n_steps : int
+        Desired number of observations per iteration including initial states.
+    n_iters : int
+        Number of iterations.
+
+    Returns
+    -------
+    list[list[list[int]]]
+        Data reshaped so that zeroth dimension indexes iterations,
+        first dimension indexes records, and second dimension indexes times.
+
+    Raises
+    ------
+    ValueError
+        If the setup, record layout, or requested observation budget is invalid.
+
+    Notes
+    -----
+    Long trajectories are truncated to the first `n` observations.
+    Complete short trajectories are selected in a block up to `n` total observations.
+    """
+    if setup_name not in ("long", "short"):
+        raise ValueError(
+            f"Unknown setup {setup_name!r}; expected `'long'` or `'short'`."
+        )
+    if n_steps <= 0:
+        raise ValueError("Observation budget `n` must be positive.")
+    if not trajs:
+        raise ValueError("At least one trajectory is required.")
+    if len(trajs) % n_iters:
+        raise ValueError(f"Number of records must be divisible by `n_iters` {n_iters}.")
+
+    max_records_per_iteration = len(trajs) // n_iters
+    if setup_name == "long":
+        if max_records_per_iteration != 1:
+            raise ValueError("`'long'` setup requires one trajectory per iteration.")
+        if any(len(traj) < n_steps for traj in trajs):
+            raise ValueError("Observation budget exceeds `'long'` trajectory length.")
+        return [[traj[:n_steps]] for traj in trajs]
+
+    record_length = len(trajs[0])
+    if record_length == 0 or any(len(traj) != record_length for traj in trajs):
+        raise ValueError("Short trajectories must all have same positive length.")
+    if n_steps % record_length:
+        raise ValueError(
+            f"Observation budget `n` must be divisible by `'short'` record length {record_length}."
+        )
+    n_records_per_iteration = n_steps // record_length
+    if n_records_per_iteration > max_records_per_iteration:
+        raise ValueError("Observation budget exceeds available short trajectories.")
+    return [
+        trajs[start : start + n_records_per_iteration]
+        for start in range(0, len(trajs), max_records_per_iteration)
+    ]

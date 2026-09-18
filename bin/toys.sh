@@ -19,3 +19,4 @@ python3 scripts/train/toys_revision.py
 
 python3 scripts/postprocess/toys_schematic.py
 python3 scripts/postprocess/toys_adversarial.py
+python3 scripts/postprocess/toys_benchmark.py

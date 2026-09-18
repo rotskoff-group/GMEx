@@ -427,7 +427,7 @@ def get_Ks_from_Us(Us: torch.Tensor, verbose: bool = True) -> torch.Tensor:
     Returns
     -------
     Ks : torch.Tensor
-        Discrete-time memory kernels computed from ps.
+        Discrete-time memory kernels computed recursively from Us.
     """
     timesteps, n_macrostates, _ = Us.shape
     for lag in range(timesteps):
