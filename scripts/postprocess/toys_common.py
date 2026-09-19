@@ -585,7 +585,7 @@ def plot_operator_panels(
 
     ax_K.plot(
         plot_lags[:-1],
-        Ks_diagrammatic.reshape(Ks_diagrammatic.shape[0], -1).cpu(),
+        Ks_diagrammatic.reshape(Ks_diagrammatic.shape[0], -1).abs().cpu(),
         c="C0",
         linestyle=":",
         linewidth=0.5,
@@ -593,7 +593,7 @@ def plot_operator_panels(
     )
     ax_K.plot(
         plot_lags[:-1],
-        Ks_analytic.reshape(Ks_analytic.shape[0], -1).cpu(),
+        Ks_analytic.reshape(Ks_analytic.shape[0], -1).abs().cpu(),
         c="C0",
         alpha=0.5,
         linewidth=0.5,
@@ -605,7 +605,7 @@ def plot_operator_panels(
     ax_K.set_yticks([1e-1, 1e-5, 1e-9])
     ax_K.set_xlim(plot_lags[0], plot_lags[-2])
     ax_K.set_xlabel(r"Delay $n\tau$", fontsize=8)
-    ax_K.set_ylabel(r"$K_{ij}^{(n)}$", fontsize=8)
+    ax_K.set_ylabel(r"$|K_{ij}^{(n)}|$", fontsize=8)
 
     ax_G.plot(
         plot_lags, Gs_true.reshape(Gs_true.shape[0], -1).cpu(), c="C0", linewidth=0.5
