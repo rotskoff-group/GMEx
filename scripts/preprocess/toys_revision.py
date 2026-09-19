@@ -8,6 +8,7 @@ This script takes about 30 s to run.
 
 ### IMPORTS ###
 import json
+from math import isqrt
 from typing import Any
 
 import numpy as np
@@ -45,11 +46,11 @@ RATES: dict[str, torch.Tensor] = {
         dtype=torch.float64,
     ),
 }  # original adversarial and schematic toy rates
-N_STEPS = (1000, 10000)  # total observation times
+N_STEPS = (256, 1024)  # total observation times
 N_ITERS = 64
 N_MICRO = 4
 DT = 1.0  # timestep for discretization
-SHORT_TRAJ_LEN = 20  # record length for setup with many short trajectories
+SHORT_TRAJ_LEN = isqrt(max(N_STEPS))  # maximum short-record length
 GROUPS = [[0], [1], [2, 3]]  # states 2 and 3 are coarse-grained together as before
 
 DEVICE = "cpu"  # this turns out to be faster...
@@ -77,10 +78,8 @@ if __name__ == "__main__":
     ### SETUP ###
     if sorted(state for group in GROUPS for state in group) != list(range(N_MICRO)):
         raise ValueError("GROUPS must partition all microscopic states.")
-    if any(n % SHORT_TRAJ_LEN for n in N_STEPS):
-        raise RuntimeError(
-            f"SHORT_TRAJ_LEN {SHORT_TRAJ_LEN} must divide all elements of N_STEPS {N_STEPS}."
-        )
+    if any(n <= 0 or isqrt(n) ** 2 != n for n in N_STEPS):
+        raise RuntimeError("N_STEPS must contain positive perfect squares.")
 
     for toyname, rates in RATES.items():
         mjp = MarkovJumpProcess(device=DEVICE)

@@ -20,12 +20,11 @@ from gmex.utils import (
     get_results_dir,
     get_split,
     load_times_macrostates,
-    n_power10_tag,
     reshape_trajs,
 )
 
 ### CONFIGURATIONS ###
-N_STEPS = (int(1e3), int(1e4))  # total observation times
+N_STEPS = (256, 1024)  # total observation times
 N_ITERS = 64
 N_LAGS_TRUNC = 10
 OPTIMIZER: dict[str, Any] = {
@@ -63,13 +62,19 @@ if __name__ == "__main__":
 
             resdir = RES_DIR / str(toy_name) / str(setup_name)
             for n in N_STEPS:  # iterate over total observation times
-                ndir = resdir / n_power10_tag(n)
+                ndir = resdir / f"N{n}"
                 ndir.mkdir(parents=True, exist_ok=True)
                 data = reshape_trajs(str(setup_name), trajs, n, N_ITERS)
+                if N_LAGS_TRUNC < 1 or any(
+                    N_LAGS_TRUNC >= len(record)
+                    for records in data
+                    for record in records
+                ):
+                    raise ValueError(
+                        "N_LAGS_TRUNC must be positive and shorter than each record."
+                    )
 
-                sample_iter = tqdm(
-                    range(len(data)), desc=f"Samples {n:.0e}", leave=False
-                )
+                sample_iter = tqdm(range(len(data)), desc=f"Samples {n}", leave=False)
                 for i in sample_iter:  # iterate over replicates
                     dataset = get_split(
                         dt,

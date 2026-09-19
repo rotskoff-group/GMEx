@@ -25,6 +25,7 @@ from gmex.utils import (
     get_results_dir,
     get_split,
     load_times_macrostates,
+    reshape_trajs,
     save_metadata,
 )
 
@@ -895,3 +896,39 @@ def test_load_times_macrostates_reads_state_tensor_dataset(
     assert torch.equal(macrostates, expected_macrostates)
     assert data is None
     assert n_macrostates == len(simple_groups)
+
+
+def test_reshape_trajs_short_preserves_iteration_boundaries() -> None:
+    """Select nested square layouts without mixing records between iterations."""
+    trajs = [list(range(record * 32, (record + 1) * 32)) for record in range(64)]
+    small = reshape_trajs("short", trajs, 256, 2)
+    large = reshape_trajs("short", trajs, 1024, 2)
+
+    assert large == [trajs[:32], trajs[32:]]
+    assert small == [
+        [record[:16] for record in trajs[:16]],
+        [record[:16] for record in trajs[32:48]],
+    ]
+    assert all(sum(map(len, records)) == 256 for records in small)
+    assert all(sum(map(len, records)) == 1024 for records in large)
+
+
+def test_reshape_trajs_long_truncates_each_iteration() -> None:
+    """Keep one trajectory per iteration at the requested observation budget."""
+    trajs = [list(range(1024)), list(range(1024, 2048))]
+
+    assert reshape_trajs("long", trajs, 256, 2) == [
+        [list(range(256))],
+        [list(range(1024, 1280))],
+    ]
+    assert reshape_trajs("long", trajs, 1024, 2) == [[record] for record in trajs]
+
+
+def test_reshape_trajs_short_rejects_invalid_budgets() -> None:
+    """Reject nonsquare budgets and insufficient records or observations."""
+    with pytest.raises(ValueError, match="perfect square"):
+        reshape_trajs("short", [[0] * 32 for _ in range(32)], 1000, 1)
+    with pytest.raises(ValueError, match="available short trajectories"):
+        reshape_trajs("short", [[0] * 32 for _ in range(15)], 256, 1)
+    with pytest.raises(ValueError, match="available observations"):
+        reshape_trajs("short", [[0] * 15 for _ in range(32)], 256, 1)
