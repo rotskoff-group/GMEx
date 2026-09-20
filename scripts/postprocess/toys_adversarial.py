@@ -1,6 +1,7 @@
 """scripts/postprocess/toys_adversarial.py
 
 Draw adversarial four-state toy figure without separation of timescales.
+This script takes about 30 s to run.
 """
 
 import numpy as np

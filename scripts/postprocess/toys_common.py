@@ -1,4 +1,4 @@
-"""scripts/toys_common.py
+"""scripts/postprocess/toys_common.py
 
 Analysis and panel drawing shared by toy-model figures.
 """

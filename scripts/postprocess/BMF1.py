@@ -98,7 +98,7 @@ class _FigureAxes:
     Attributes
     ----------
     structure : matplotlib.axes.Axes
-        Structural illustration and its labels.
+        Structural illustration and labels.
     ATPgS_trace, ATP_trace : matplotlib.axes.Axes
         Example accumulated-angle trajectories.
     ATPgS_histogram, ATP_histogram : matplotlib.axes.Axes
@@ -121,7 +121,7 @@ class _FigureAxes:
 
 
 def _create_axes(fig: Figure) -> _FigureAxes:
-    """Create and size the nine BMF1 figure axes.
+    """Create and size nine BMF1 figure axes.
 
     Parameter
     ---------
@@ -131,7 +131,7 @@ def _create_axes(fig: Figure) -> _FigureAxes:
     Returns
     -------
     _FigureAxes
-        Named axes in their initial figure layout.
+        Named axes in figure layout.
     """
     outer = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[1, 2.2])
     top = outer[0].subgridspec(
@@ -188,20 +188,20 @@ def _plot_trace_and_histogram(
     condition: str,
     odd_color: str,
 ) -> None:
-    """Draw one condition's angle trace and state-resolved histogram.
+    """Draw condition's angle trace and state-resolved histogram.
 
     Parameters
     ----------
     trace_ax, histogram_ax : matplotlib.axes.Axes
-        Axes for the example trajectory and full angle histogram.
+        Axes for example trajectory and full angle histogram.
     data : pandas.DataFrame
         Prepared angles, accumulated angles, and macrostate assignments.
     dt : float
         Time between recorded frames in milliseconds.
     start_frame, end_frame : int
-        Inclusive frame interval for the example trajectory.
+        Inclusive frame interval for example trajectory.
     condition : str
-        Condition label drawn inside the trace panel.
+        Condition label drawn inside trace panel.
     odd_color : str
         Histogram color for odd-numbered macrostates.
     """
@@ -241,27 +241,27 @@ def _plot_propagators(
     condition: str,
     cutoff_label: str | None = None,
 ) -> Line2D:
-    """Draw time-local propagator entries and their truncation cutoff.
+    """Draw time-local propagator entries and cutoffs.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
-        Panel for the propagator curves.
+        Panel for propagator curves.
     Gs : torch.Tensor
-        Estimated time-local propagators, including lag zero.
+        Estimated time-local propagators including at lag zero.
     dt : float
-        Time between recorded frames in milliseconds.
+        Time between recorded frames in ms.
     cutoff : int
         Truncation lag in recorded frames.
     condition : str
-        Condition label drawn inside the panel.
+        Condition label drawn inside panel.
     cutoff_label : str or None, optional
-        Legend label for the cutoff line.
+        Legend label for cutoff line.
 
     Returns
     -------
     matplotlib.lines.Line2D
-        Cutoff line for the shared figure legend.
+        Cutoff line for shared figure legend.
     """
     lags = np.arange(1, Gs.shape[0]) * dt
     ax.plot(lags, Gs.reshape(Gs.shape[0], -1)[1:].cpu(), linewidth=0.5, color="C0")
@@ -296,9 +296,9 @@ def _add_annotations(fig: Figure, axes: _FigureAxes, cutoff_line: Line2D) -> Non
     fig : matplotlib.figure.Figure
         Figure with all panel contents drawn.
     axes : _FigureAxes
-        Named axes whose dwell panels already have their box aspects set.
+        Named axes with dwell panels having box aspects already set.
     cutoff_line : matplotlib.lines.Line2D
-        Propagator cutoff line to include in the shared legend.
+        Propagator cutoff line to include in shared legend.
     """
     trace_axes = (
         axes.ATPgS_trace,
@@ -344,7 +344,7 @@ def _add_annotations(fig: Figure, axes: _FigureAxes, cutoff_line: Line2D) -> Non
         columnspacing=1.0,
     )
 
-    # get_position applies each dwell panel's box aspect before measuring it.
+    # get_position applies dwell panel's box aspect before measurement
     dwell_bounds = Bbox.union(
         [axes.ATPgS_dwell.get_position(), axes.ATP_dwell.get_position()]
     )
@@ -390,7 +390,7 @@ def _add_annotations(fig: Figure, axes: _FigureAxes, cutoff_line: Line2D) -> Non
         fontsize=8,
     )
 
-    # Render once to measure the angle label and first row of legend text.
+    # draw once to measure angle label and first row of legend text
     fig.draw_without_rendering()
     panel_b_x = artist_bbox_in_figure(fig, axes.ATPgS_trace.yaxis.label).x0 - 0.005
     dwell_legend_first_row_y = max(
@@ -414,28 +414,28 @@ def make_figure(
     Gs_ATP: torch.Tensor,
     dwells: dict[str, float],
 ) -> Figure:
-    """Draw the BMF1 figure from prepared trajectories and model summaries.
+    """Draw BMF1 figure from prepared trajectories and model summaries.
 
     Parameters
     ----------
     df_ATPgS, df_ATP : pandas.DataFrame
-        Prepared trajectory data for the two experimental conditions.
+        Prepared trajectory data for two experimental conditions.
     dt_ATPgS, dt_ATP : float
-        Time between recorded frames in milliseconds for each condition.
+        Time between recorded frames for each condition in ms.
     Gs_ATPgS, Gs_ATP : torch.Tensor
-        Estimated time-local propagators, including lag zero.
+        Estimated time-local propagators including at lag zero.
     dwells : dict[str, float]
         Mean dwell estimates and confidence-interval error widths.
 
     Returns
     -------
     matplotlib.figure.Figure
-        Figure with its final panel layout and annotations.
+        Figure with desired panel layout and annotations.
     """
     fig = plt.figure(figsize=(6, 6.5))
     axes = _create_axes(fig)
 
-    ATPgS_start_frame, ATPgS_end_frame = 3354, 3474
+    ATPgS_start_frame, ATPgS_end_frame = 3354, 3474  # representative...
     _plot_trace_and_histogram(
         axes.ATPgS_trace,
         axes.ATPgS_histogram,
@@ -457,7 +457,7 @@ def make_figure(
         axes.ATP_histogram,
         df_ATP,
         dt_ATP,
-        start_frame=493,
+        start_frame=493,  # also representative!
         end_frame=551,
         condition="ATP",
         odd_color="darkolivegreen",
@@ -494,7 +494,9 @@ def make_figure(
     axes.ATP_propagator.set_xlabel(r"Lagtime $n\tau$ (ms)", fontsize=8)
 
     ### panel (d) ###
-    max_feasible_dwell_ATPgS = np.ptp(df_ATPgS["Time"]) / np.ptp(df_ATPgS["Revo"]) / 3.0
+    max_feasible_dwell_ATPgS = (
+        np.ptp(df_ATPgS["Time"]) / np.ptp(df_ATPgS["Revo"]) / 3.0
+    )  # cuz three sets of dwells per full rotation
     axes.ATPgS_dwell.errorbar(
         [dwells["ATPgS_cat_cpd"]],
         [dwells["ATPgS_bind_cpd"]],
@@ -534,7 +536,7 @@ def make_figure(
     axes.ATPgS_dwell.fill_between(
         [0.0, max_feasible_dwell_ATPgS + 1.0],
         [max_feasible_dwell_ATPgS, -1.0],
-        y2=100,
+        y2=100,  # somewhere in the distance
         alpha=0.25,
         color="k",
         label="Infeasible region",
@@ -634,7 +636,7 @@ if __name__ == "__main__":
 
     ### DWELL TIMES ###
     norm_CI_ppf_one_sided = -norm.ppf(0.5 - CI_PCT / 2.0).item()
-    dwells = {
+    dwells = {  # these values are from Kobayashi paper
         "ATPgS_cat_cpd": 12.4,
         "ATPgS_cat_cpd_error": 0.5 * norm_CI_ppf_one_sided,
         "ATPgS_bind_cpd": 28.4,

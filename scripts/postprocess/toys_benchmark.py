@@ -59,8 +59,8 @@ REP_US_NAIVE_FN = "toy-Us-naive-rep{rep}.pt"
 REP_GS_FN = "toy-Gs-rep{rep}.pt"
 REP_GS_NAIVE_FN = "toy-Gs-naive-rep{rep}.pt"
 FIG_FNS = {
-    "schematic": "benchmark-schematic.pdf",
-    "adversarial": "benchmark-adversarial.pdf",
+    "schematic": "benchmark.pdf",
+    "adversarial": "benchmark-adversarial.pdf",  # for reviewer response but probably not paper
 }
 
 
@@ -386,7 +386,7 @@ def _get_TCLG_errors(toy_name: str) -> tuple[NDArray[np.float64], NDArray[np.boo
 
 
 def make_figure(toy_name: str) -> Figure:
-    """Create the benchmark figure for one toy model.
+    """Create benchmark figure for one toy model.
 
     Parameter
     ---------
@@ -403,9 +403,9 @@ def make_figure(toy_name: str) -> Figure:
     errors_G, valid_G_naive = _get_TCLG_errors(toy_name)
 
     fig = plt.figure(figsize=(6, 4.5))
-    # Give the paired error panels and the G panels independent spacing.
+    # give paired error panels and G panels independent spacing
     columns = fig.add_gridspec(1, 2, width_ratios=[2.6, 1.6], wspace=0.28)
-    # Empty rows give the pi panels more room than the gap between U and K.
+    # empty rows give pi panels more room than gap between U and K
     gs_errors = columns[0, 0].subgridspec(
         5, 2, height_ratios=[3, 2.5, 5, 1.35, 5], wspace=0.15, hspace=0
     )
@@ -417,50 +417,63 @@ def make_figure(toy_name: str) -> Figure:
         for index, row in enumerate(panel_rows)
     ]
     axes_right = [fig.add_subplot(gs_right[row, 0]) for row in range(2)]
-    # Keep the ylabels at a fixed position independent of tick-label widths.
+    # keep ylabels at fixed position independent of tick-label widths
     label_x = axes_left[0].get_position().x0 - 0.015
     axes_left[0].set_title(r"$N/B=N$", fontsize=8, loc="center")
     axes_middle[0].set_title(r"$N/B=B$", fontsize=8, loc="center")
-    for ax in axes_right:
-        ax.set_box_aspect(1)
-    style_axes(axes_left + axes_middle + axes_right, tick_size=8, spine_width=0.6)
-    for ax in fig.axes:
-        ax.tick_params(axis="y", which="both", labelrotation=0)
+    style_axes(fig.axes, tick_size=8, spine_width=0.6)
     for ax in axes_middle:
         ax.tick_params(axis="y", which="both", labelleft=False)
     for ax in axes_right:
+        ax.set_box_aspect(1)
         ax.tick_params(axis="y", which="both", labelrotation=90)
 
-    n_iters = errors_lim_dist.shape[0]
-    means_lim_dist = errors_lim_dist.mean(axis=0)
-    ci_lim_dist = (
-        student.ppf((1 + CI_PCT) / 2, n_iters - 1)
-        * errors_lim_dist.std(axis=0, ddof=1)
-        / np.sqrt(n_iters)
+    # singleton method axis lets pi use same layout/method indexing as U/K.
+    error_rows = (
+        (
+            errors_lim_dist[:, :, None, :],
+            np.asarray(N_STEPS_LIM_DIST),
+            ("black",),
+            ("-",),
+        ),
+        (errors_U, np.arange(1, errors_U.shape[-1] + 1), ("C1", "C2"), (":", "--")),
+        (errors_K, np.arange(errors_K.shape[-1]), ("C0", "C3"), (":", "--")),
     )
-    for setup_index, ax in enumerate((axes_left[0], axes_middle[0])):
-        ax.plot(
-            N_STEPS_LIM_DIST,
-            means_lim_dist[setup_index],
-            color="black",
-            linewidth=1,
+    for row, (errors, x, colors, linestyles) in enumerate(error_rows):
+        n_iters = errors.shape[0]
+        means = errors.mean(axis=0)
+        ci = (
+            student.ppf((1 + CI_PCT) / 2, n_iters - 1)
+            * errors.std(axis=0, ddof=1)
+            / np.sqrt(n_iters)
         )
-        ax.fill_between(
-            N_STEPS_LIM_DIST,
-            np.maximum(0, means_lim_dist[setup_index] - ci_lim_dist[setup_index]),
-            means_lim_dist[setup_index] + ci_lim_dist[setup_index],
-            color="black",
-            alpha=0.25,
-        )
-        ax.set_yscale("linear")
-        ax.set_ylim(0, 0.15)
-        ax.set_yticks([0.0, 0.1])
-        ax.tick_params(axis="y", which="both", labelrotation=0)
-        ax.set_xscale("linear")
-        ax.set_xlim(64, 1024)
-        ax.set_xticks([100, 500, 900])
-        ax.ticklabel_format(axis="x", style="plain", useOffset=False)
-        ax.set_xlabel(r"Observation time $N\tau$", fontsize=8)
+        for setup_index, ax in enumerate((axes_left[row], axes_middle[row])):
+            for sample_index, linestyle in enumerate(linestyles):
+                layout_index = sample_index * len(SETUP_NAMES) + setup_index
+                for method_index, color in enumerate(colors):
+                    mean = means[layout_index, method_index]
+                    margin = ci[layout_index, method_index]
+                    ax.plot(x, mean, color=color, linestyle=linestyle, linewidth=1)
+                    ax.fill_between(
+                        x,
+                        np.maximum(0, mean - margin),
+                        mean + margin,
+                        color=color,
+                        alpha=0.25,
+                    )
+            ax.set_xlim(x[0], x[-1])
+            if row == 0:
+                ax.set(ylim=(0, 0.15), yticks=[0.0, 0.1], xticks=[100, 500, 900])
+                ax.ticklabel_format(axis="x", style="plain", useOffset=False)
+                ax.set_xlabel(r"Observation time $N\tau$", fontsize=8)
+            else:
+                ax.yaxis.set_major_locator(MultipleLocator(0.1))
+                ax.xaxis.set_major_locator(MultipleLocator(1))
+                if row == 2:
+                    ax.set_xlabel(r"Lag $n$", fontsize=8)
+        if row:
+            axes_left[row].set_ylim(bottom=0)
+
     axes_left[0].set_ylabel(
         r"$\|\hat{\pi}-\pi\|_{\mathrm{TV}}$",
         fontsize=8,
@@ -471,49 +484,6 @@ def make_figure(toy_name: str) -> Figure:
     axes_left[0].yaxis.set_label_coords(
         label_x, (pi_bounds.y0 + pi_bounds.y1) / 2, transform=fig.transFigure
     )
-
-    for errors, row, first_lag, mirror_color, naive_color in (
-        (errors_U, 1, 1, "C1", "C2"),
-        (errors_K, 2, 0, "C0", "C3"),
-    ):
-        n_iters = errors.shape[0]
-        means = errors.mean(axis=0)
-        ci = (
-            student.ppf((1 + CI_PCT) / 2, n_iters - 1)
-            * errors.std(axis=0, ddof=1)
-            / np.sqrt(n_iters)
-        )
-        lags = np.arange(first_lag, first_lag + errors.shape[-1])
-        for setup_index, ax in enumerate((axes_left[row], axes_middle[row])):
-            for sample_index, linestyle in enumerate((":", "--")):
-                layout_index = sample_index * len(SETUP_NAMES) + setup_index
-                for method_index, color in enumerate((mirror_color, naive_color)):
-                    ax.plot(
-                        lags,
-                        means[layout_index, method_index],
-                        color=color,
-                        linestyle=linestyle,
-                        linewidth=1,
-                    )
-                    ax.fill_between(
-                        lags,
-                        np.maximum(
-                            0,
-                            means[layout_index, method_index]
-                            - ci[layout_index, method_index],
-                        ),
-                        means[layout_index, method_index]
-                        + ci[layout_index, method_index],
-                        color=color,
-                        alpha=0.25,
-                    )
-            ax.set_xlim(lags[0], lags[-1])
-            ax.yaxis.set_major_locator(MultipleLocator(0.1))
-            ax.xaxis.set_major_locator(MultipleLocator(1))
-            if row == 2:
-                ax.set_xlabel(r"Lag $n$", fontsize=8)
-        axes_left[row].set_ylim(bottom=0)
-
     fig.text(
         label_x,
         (axes_left[1].get_position().y1 + axes_left[2].get_position().y0) / 2,
@@ -530,10 +500,7 @@ def make_figure(toy_name: str) -> Figure:
     ):
         ax.legend(
             handles=[
-                Patch(
-                    facecolor=color,
-                    label=rf"$\{accent}{{{name}}}^{{(n)}}$",
-                )
+                Patch(facecolor=color, label=rf"$\{accent}{{{name}}}^{{(n)}}$")
                 for accent, color in zip(("hat", "tilde"), colors)
             ],
             loc="upper center",
@@ -614,12 +581,9 @@ def make_figure(toy_name: str) -> Figure:
                 markerfacecolor="none",
                 markersize=4,
                 markeredgewidth=0.6,
-                label=label,
+                label=rf"$\tilde{{G}}^{{(n)}}$ {validity}",
             )
-            for marker, label in (
-                ("x", r"$\tilde{G}^{(n)}$ invalid"),
-                ("o", r"$\tilde{G}^{(n)}$ valid"),
-            )
+            for marker, validity in (("x", "invalid"), ("o", "valid"))
         ],
         loc="lower right",
         fontsize=6,
@@ -667,14 +631,7 @@ def make_figure(toy_name: str) -> Figure:
         axes_right,
         (heading_top - panel_height, axes_middle[2].get_position().y0),
     ):
-        ax.set_position(
-            (
-                right_bounds.x0,
-                bottom,
-                right_bounds.width,
-                panel_height,
-            )
-        )
+        ax.set_position((right_bounds.x0, bottom, right_bounds.width, panel_height))
 
     # Align the visible centers of the bottom-row xlabels.
     fig.draw_without_rendering()
@@ -683,10 +640,7 @@ def make_figure(toy_name: str) -> Figure:
     shift = (
         center_xlabel.y0 + center_xlabel.y1 - right_xlabel.y0 - right_xlabel.y1
     ) / 2
-    bounds = axes_right[1].get_position()
-    axes_right[1].set_position(
-        (bounds.x0, bounds.y0 + shift, bounds.width, bounds.height)
-    )
+    axes_right[1].set_position(axes_right[1].get_position().translated(0, shift))
 
     # Give (a) and (b) a shared position independent of the ylabels.
     fig.draw_without_rendering()

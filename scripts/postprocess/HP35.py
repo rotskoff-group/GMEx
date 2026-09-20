@@ -5,9 +5,9 @@ S. Piana, K. Lindorff-Larsen, D.E. Shaw,
 Protein folding kinetics and thermodynamics from atomistic simulation,
 Proc. Natl. Acad. Sci. U.S.A. 109, 17845 (2012).
 The trajectory was coarse-grained following the contact-based procedure of
-# D. Nagel, S. Sartore, and G. Stock,
-# Selecting features for Markov modeling: a case study of HP35,
-# J. Chem. Theory Comput. 19, 3391 (2023).
+D. Nagel, S. Sartore, and G. Stock,
+Selecting features for Markov modeling: a case study of HP35,
+J. Chem. Theory Comput. 19, 3391 (2023).
 This script takes about 1 hr to run.
 """
 
@@ -79,7 +79,7 @@ def _broken_y(
     high: tuple[float, float] = (0.95, 1.0),
     gap: float = 0.08,
 ) -> NDArray[np.float64]:
-    """Map two value intervals onto a split vertical axis.
+    """Map two value intervals onto split vertical axis.
 
     Parameters
     ----------
@@ -88,12 +88,12 @@ def _broken_y(
     low, high : tuple[float, float], optional
         Lower and upper visible intervals.
     gap : float, optional
-        Fraction of the axis height separating the intervals.
+        Fraction of axis height separating intervals.
 
     Returns
     -------
     ndarray
-        Positions in the unit-height axis.
+        Positions in unit-height axis.
     """
     values = np.asarray(values)
     mapped = np.full(values.shape, np.nan, dtype=float)
@@ -109,7 +109,7 @@ def _broken_y(
 
 
 def _plot_propagators(ax: Axes, Gs: torch.Tensor) -> None:
-    """Draw propagators with a break between the two visible value intervals.
+    """Draw propagators with break between two visible value intervals.
 
     Parameters
     ----------
@@ -127,7 +127,7 @@ def _plot_propagators(ax: Axes, Gs: torch.Tensor) -> None:
     ax.set_yticks(_broken_y(yticks))
     ax.set_yticklabels(["0.00", "0.02", "0.04", "0.96", "0.98", "1.00"])
     for y in (0.5 - 0.08 / 2, 0.5 + 0.08 / 2):
-        ax.plot(
+        ax.plot(  # the lil dashes indicating broken y
             (-0.015, 0.015),
             (y - 0.015, y + 0.015),
             transform=ax.transAxes,
@@ -149,13 +149,12 @@ def _plot_fpt_panel(
     pctiles: NDArray[np.float64],
     transition: str,
     xlabel: str,
-    *,
     experimental_curve: Sequence[float],
     experimental_bounds: tuple[Sequence[float], Sequence[float]] | None = None,
     experimental_linestyle: str | None = None,
     experimental_label: str = "_nolegend_",
 ) -> tuple[Line2D, Line2D]:
-    """Draw first-passage CDF curves followed by their confidence bands.
+    """Draw first-passage CDF curves with confidence bands.
 
     Parameters
     ----------
@@ -166,22 +165,22 @@ def _plot_fpt_panel(
     pctiles : ndarray
         Percentiles shared by model and experimental curves.
     transition : str
-        Transition suffix in the data keys, either "21" or "10".
+        Transition suffix in data keys, either "21" or "10".
     xlabel : str
-        Description of the transition and time units.
+        Description of transition and time units.
     experimental_curve : sequence of float
         Experimental first-passage times at each percentile.
     experimental_bounds : tuple of sequences of float, optional
         Lower and upper experimental confidence bounds.
     experimental_linestyle : str, optional
-        Experimental line style; None uses the current plotting style.
+        Experimental line style; uses current plotting style if `None`.
     experimental_label : str, optional
-        Label attached to the experimental curve.
+        Label attached to experimental curve.
 
     Returns
     -------
     simulation_line, experimental_line : matplotlib.lines.Line2D
-        Curve handles for the panel-specific legends.
+        Curve handles for panel-specific legends.
     """
     ax.set_xscale("log")
     ax.set_ylim(0, 1)
@@ -205,7 +204,6 @@ def _plot_fpt_panel(
         label=experimental_label,
     )
 
-    # All curves precede all bands, preserving their drawing order.
     for model, color in models:
         ax.fill_betweenx(
             pctiles,
@@ -230,16 +228,16 @@ def _plot_fpt_panel(
 def _label_panels(
     fig: Figure, propagator_ax: Axes, unfolded_ax: Axes, native_ax: Axes
 ) -> None:
-    """Align panel labels with rendered ylabels and the tops of each row.
+    """Align panel labels with rendered ylabels and tops of each row.
 
     Parameters
     ----------
     fig : matplotlib.figure.Figure
-        Figure containing the panels.
+        Figure containing panels.
     propagator_ax : matplotlib.axes.Axes
-        Upper-right propagator panel, defining the top row height.
+        Upper-right propagator panel defining top-row height.
     unfolded_ax, native_ax : matplotlib.axes.Axes
-        Lower panels whose ylabels define the two label columns.
+        Lower panels with ylabels defining two label columns.
     """
     fig.draw_without_rendering()
     left_x = bbox_center(artist_bbox_in_figure(fig, unfolded_ax.yaxis.label))[0]
@@ -260,7 +258,7 @@ def make_figure(
     fpts: Mapping[str, Sequence[float]],
     pctiles: NDArray[np.float64],
 ) -> Figure:
-    """Build the HP35 figure from propagators and first-passage summaries.
+    """Build HP35 figure from propagators and first-passage summaries.
 
     Parameters
     ----------
@@ -274,7 +272,7 @@ def make_figure(
     Returns
     -------
     matplotlib.figure.Figure
-        Figure with panels and annotations in their final positions.
+        Figure with panels and annotations in desired positions.
     """
     fig, axes = plt.subplots(
         2, 2, figsize=(6, 3.5), gridspec_kw={"height_ratios": [1, 1]}

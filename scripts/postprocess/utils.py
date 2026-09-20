@@ -48,7 +48,7 @@ def apply_plot_style(latex_preamble: str = r"\usepackage{amsfonts}") -> None:
 
     Note
     ----
-    Uses `rotskoff` style if available.
+    Uses `"rotskoff"` style if available.
     """
     try:
         plt.style.use("rotskoff")
@@ -60,7 +60,7 @@ def apply_plot_style(latex_preamble: str = r"\usepackage{amsfonts}") -> None:
             }
         )
     except OSError:
-        pass
+        pass  # defaults to base matplotlib style
 
 
 def style_axes(

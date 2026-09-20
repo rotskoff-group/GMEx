@@ -85,12 +85,12 @@ WT_APO_DIR = WT_EXPTS[0]
 
 @dataclass
 class _FigureAxes:
-    """Axes grouped by their roles in the CFTR figure.
+    """Axes grouped by roles in CFTR figure.
 
     Parameters
     ----------
     structure : matplotlib.axes.Axes
-        Structural illustration spanning the first two rows.
+        Structural illustration spanning first two rows.
     traces : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes]
         Wild-type and mutant example traces.
     rates : tuple[matplotlib.axes.Axes, matplotlib.axes.Axes, matplotlib.axes.Axes]
@@ -112,19 +112,19 @@ class _FigureAxes:
 
 
 def _create_axes() -> tuple[Figure, _FigureAxes]:
-    """Create the CFTR panels and apply their fixed layout offsets.
+    """Create CFTR panels and apply fixed layout offsets.
 
     Returns
     -------
     fig : matplotlib.figure.Figure
-        Figure with the manuscript dimensions.
+        Figure with desired dimensions.
     axes : _FigureAxes
-        Named panel axes, including the original shared-axis relationships.
+        Named panel axes.
     """
     fig = plt.figure(figsize=(6, 7))
     outer = fig.add_gridspec(nrows=4, ncols=1, height_ratios=[1.5, 1.75, 1.5, 1.5])
 
-    # top two rows: merged left panel, with row-specific right panels
+    # top two rows: merged left panel with row-specific right panels
     gs_r12 = outer[:2].subgridspec(
         2, 4, width_ratios=[3, 2, 2, 2], hspace=0.5, wspace=0.2
     )
@@ -150,7 +150,7 @@ def _create_axes() -> tuple[Figure, _FigureAxes]:
     ax_solvent = fig.add_subplot(gs_r3[0, 1])
     ax_kernel_apo.tick_params(labelbottom=False)
 
-    # basement row
+    # basement row :D
     gs_r4 = outer[3].subgridspec(1, 3, width_ratios=[1, 1, 1], wspace=0.125)
     ax_relax_wt = fig.add_subplot(gs_r4[0, 0])
     ax_relax_g551d = fig.add_subplot(gs_r4[0, 1], sharey=ax_relax_wt)
@@ -162,7 +162,7 @@ def _create_axes() -> tuple[Figure, _FigureAxes]:
     ax_structure.set_axis_off()
     fig.subplots_adjust(hspace=0.5)
 
-    # Apply fixed offsets before drawing any panel contents.
+    # apply offsets before drawing samples/statistics
     panel_a_gap = ax_trace_wt.get_position().x0 - ax_structure.get_position().x1
     left_shift = panel_a_gap / 3
     for ax in [ax_trace_wt, ax_trace_mutant]:
@@ -192,18 +192,18 @@ def _plot_condition_bars(
     color: str,
     error_color: str | None = None,
 ) -> None:
-    """Draw paired apo and GLPG1837 bars for the two CFTR mutants.
+    """Draw paired apo and GLPG1837 bars for CFTR mutants.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
-        Axes on which to draw the paired bars.
+        Axes on which to draw paired bars.
     means, errors : array_like
-        Four bar heights and their symmetric or asymmetric error widths.
+        Four bar heights and symmetric or asymmetric error widths.
     color : str
-        Color for the translucent bars and hatched outlines.
+        Color for translucent bars and hatched outlines.
     error_color : str or None, optional
-        Explicit error-bar color; use Matplotlib's default when omitted.
+        Explicit error-bar color; uses Matplotlib default when omitted.
     """
     bar_width = 0.35
     group_x = np.array([0, 1])
@@ -252,20 +252,20 @@ def _plot_curve_band(
     color: str,
     linestyle: str | None = None,
 ) -> None:
-    """Draw a mean curve followed by its confidence band.
+    """Draw mean curve with shaded confidence band.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
-        Axes on which to draw the curve.
+        Axes on which to draw curve.
     times : array_like
-        Time coordinates shared by the mean and confidence bounds.
+        Time coordinates shared by mean and confidence bounds.
     means, lower, upper : array_like
         Mean values and lower and upper confidence bounds.
     color : str
-        Color shared by the curve and confidence band.
+        Color shared by curve and confidence band.
     linestyle : str or None, optional
-        Explicit line style; preserve the active style's default when omitted.
+        Explicit line style; preserves active default when omitted.
     """
     if linestyle is None:
         ax.plot(times, means, c=color)
@@ -280,7 +280,7 @@ def _plot_relaxation_panel(
     curves: dict[str, list[float]],
     variant: str,
 ) -> None:
-    """Draw four relaxation curves for one CFTR variant in their original order.
+    """Draw four relaxation curves for one CFTR variant.
 
     Parameters
     ----------
@@ -291,7 +291,7 @@ def _plot_relaxation_panel(
     curves : dict[str, list[float]]
         Mean curves and confidence bounds keyed by experiment and model.
     variant : str
-        Variant name used in both the data keys and panel annotation.
+        Variant name used in data keys and panel annotation.
     """
     for condition, linestyle in [("", None), ("_10uM_GLPG1837", "-.")]:
         for model, color in [("msm", "C1"), ("gme", "C0")]:
@@ -322,18 +322,18 @@ def _plot_relaxation_panel(
 def _plot_kernels(
     ax: Axes, lagtimes: ArrayLike, kernels: torch.Tensor, linestyle: str
 ) -> None:
-    """Draw every entry of a prepared memory-kernel sequence.
+    """Draw every entry of estimated memory-kernel sequence.
 
     Parameters
     ----------
     ax : matplotlib.axes.Axes
         Kernel panel to populate.
     lagtimes : array_like
-        Delay coordinates, excluding lag zero.
+        Delay coordinates excluding lag zero.
     kernels : torch.Tensor
-        Memory kernels, including lag zero.
+        Memory kernels including at lag zero.
     linestyle : str
-        Line style identifying the CFTR variant.
+        Line style identifying CFTR variant.
     """
     ax.plot(
         lagtimes,
@@ -348,14 +348,14 @@ def _plot_kernels(
 def _align_irreversibility_panels(
     fig: Figure, ax_turnover: Axes, ax_msm_epr: Axes, ax_gme_epr: Axes
 ) -> None:
-    """Equalize the rendered gaps before the two irreversibility y-axis labels.
+    """Equalize rendered gaps before two irreversibility y-axis labels.
 
     Parameters
     ----------
     fig : matplotlib.figure.Figure
-        Completed figure to draw before measuring its labels.
+        Completed figure to draw before measuring labels.
     ax_turnover, ax_msm_epr, ax_gme_epr : matplotlib.axes.Axes
-        Consecutive ATPase, MSM, and GME axes; only the MSM axes move.
+        Consecutive ATPase, MSM-EPR, and GME-EPR axes; only MSM-EPR axes move.
     """
     fig.draw_without_rendering()
     msm_label_bbox = artist_bbox_in_figure(fig, ax_msm_epr.yaxis.label)
@@ -377,7 +377,7 @@ def make_figure(
     kernels: dict[str, torch.Tensor],
     ci_multiplier: float,
 ) -> Figure:
-    """Draw the CFTR figure using the original panel geometry and alignment.
+    """Draw CFTR figure.
 
     Parameters
     ----------
@@ -388,9 +388,9 @@ def make_figure(
     epr_df : pandas.DataFrame
         ATP turnover and irreversibility estimates indexed by experiment.
     example_traces : tuple[pandas.DataFrame, pandas.DataFrame]
-        Wild-type and G551D example traces in their original table format.
+        Wild-type and G551D example traces.
     kernels : dict[str, torch.Tensor]
-        Prepared memory kernels indexed by experiment.
+        Estimated memory kernels indexed by experiment.
     ci_multiplier : float
         Normal-distribution quantile for turnover confidence intervals.
 
@@ -651,7 +651,7 @@ def make_figure(
             color,
         )
     ax_solvent.set_xlim(0.0, solventx_curves["expt_times"][-1])
-    ax_solvent.set_ylim(0.56, 0.84)
+    ax_solvent.set_ylim(0.56, 0.84)  # it make it pwetty
     ax_solvent.set_xlabel("Time from solvent exchange (s)", fontsize=8)
     ax_solvent.set_ylabel("Dimer fraction", fontsize=8, labelpad=0)
     ax_solvent.yaxis.set_label_coords(-0.17, 0.42)
@@ -795,7 +795,7 @@ def main() -> None:
     if SOLVENTX_CURVES_FN in os.listdir(RES_DIR):
         with open(RES_DIR / SOLVENTX_CURVES_FN, "r") as f:
             solventx_curves = json.load(f)
-    else:
+    else:  # this part takes a while
         L.seed_everything(SEED)
         solventx_curves = {}
 
@@ -1060,7 +1060,7 @@ def main() -> None:
 
         epr_df.to_csv(RES_DIR / IRREVERSIBILITY_FN)
 
-    # Load the remaining figure inputs before drawing.
+    # load remaining figure inputs before drawing
     example_traces = (
         pd.read_csv(DATA_DIR / "WT_3mM_ATP/expt_1.csv", index_col=False),
         pd.read_csv(DATA_DIR / "G551D_3mM_ATP/expt_4.csv", index_col=False),

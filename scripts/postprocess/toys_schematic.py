@@ -1,6 +1,7 @@
 """scripts/postprocess/toys_schematic.py
 
 Draw schematic figure with main four-state toy process.
+This script takes about 30 s to run.
 """
 
 from typing import TypedDict, cast
@@ -46,7 +47,7 @@ SCHEME_FN = "schematic.pdf"
 
 
 class CompactDiagramArtists(TypedDict):
-    """Artists and coordinates retained for compact diagram layout passes."""
+    """Artists and coordinates retained for diagram layout passes."""
 
     dot_x: np.ndarray
     dot_y: np.ndarray
@@ -315,7 +316,7 @@ def _draw_compact_diagrams(ax: Axes) -> CompactDiagramArtists:
 def _update_compact_diagram_xcoords(
     diagram_artists: CompactDiagramArtists, dot_x: np.ndarray
 ) -> None:
-    """Update compact diagram x-coordinates while keeping text style fixed.
+    """Update diagram x-coordinates while fixing text style.
 
     Parameters
     ----------
@@ -350,7 +351,7 @@ def _update_compact_diagram_xcoords(
 def _update_compact_diagram_ycoords(
     diagram_artists: CompactDiagramArtists, dot_y: np.ndarray
 ) -> None:
-    """Update compact diagram y-coordinates with equal row spacing.
+    """Update diagram y-coordinates with equal row spacing.
 
     Parameters
     ----------
@@ -395,7 +396,7 @@ def _match_compact_diagram_arrow_to_time_label(
     ax : matplotlib.axes.Axes
         Axes containing diagrams.
     diagram_artists : CompactDiagramArtists
-        Diagram artists after latest layout draw.
+        Diagram artists after layout draw.
     """
     time_bbox = diagram_artists["time_label"].get_window_extent()
     x0_data = ax.transData.inverted().transform((time_bbox.x0, time_bbox.y0))[0]
@@ -439,7 +440,7 @@ def _align_axes_text_right_to_fig_x(
     Parameters
     ----------
     fig : matplotlib.figure.Figure
-        Figure drawn before the latest text measurement.
+        Figure drawn before text measurement.
     ax : matplotlib.axes.Axes
         Axes defining text's data coordinates.
     text : matplotlib.text.Text
@@ -463,23 +464,23 @@ def _layout_compact_diagram(
     right_edge: float,
     macrostate_label: Text,
 ) -> None:
-    """Measure diagram labels, calculate their coordinates, and place them.
+    """Measure diagram labels, calculate coordinates, and place.
 
     Parameters
     ----------
     fig : matplotlib.figure.Figure
-        Figure containing the diagram and trajectory panels.
+        Figure containing diagram and trajectory panels.
     ax : matplotlib.axes.Axes
-        Diagram axes after its outer bounds have been set.
+        Diagram axes after outer bounds have been set.
     artists : CompactDiagramArtists
-        Diagram artists whose rows and columns will be positioned.
+        Diagram artists rows and columns of which will be positioned.
     row_label_x : float
-        Left edge of the row labels in figure coordinates.
+        Left edge of row labels in figure coordinates.
     right_edge : float
-        Right edge of the kernel label in figure coordinates.
+        Right edge of kernel label in figure coordinates.
     macrostate_label : matplotlib.text.Text
-        Trajectory label whose initial extent anchors the top diagram row.
-        Its final center is aligned with the second row.
+        Trajectory label initial extent of which anchors top diagram row.
+        Final center aligns with second row.
     """
     inv_fig = fig.transFigure.inverted()
     row_labels = []
@@ -489,8 +490,6 @@ def _layout_compact_diagram(
             fig.text(row_label_x, y, label, fontsize=8, ha="left", va="center")
         )
 
-    # Measure text once at the settled axes size. Translations below do not
-    # change label widths or heights, so their extents need no further draws.
     fig.draw_without_rendering()
     row_bounds = [artist_bbox_in_figure(fig, label) for label in row_labels]
     macrostate_bounds = artist_bbox_in_figure(fig, macrostate_label)
@@ -504,15 +503,12 @@ def _layout_compact_diagram(
     if row_spacing > 0:
         dot_y = top_y - row_spacing * np.arange(4)
 
-    # Calculate each row label's final position from its original extent.
     for label, bounds, y in zip(row_labels, row_bounds, dot_y[:3]):
         x = label.get_position()[0] + row_label_x - bounds.x0
         figure_y = inv_fig.transform(ax.transData.transform((0, y)))[1]
         label.set_position((x, figure_y))
     row_label_right = max(artist_bbox_in_figure(fig, label).x1 for label in row_labels)
 
-    # The last column follows the kernel label's center. Align the label once;
-    # updating the diagram columns does not move this label again.
     k0_label = artists["bottom_labels"][1]
     _align_axes_text_right_to_fig_x(fig, ax, k0_label, right_edge)
     k0_bounds = artist_bbox_in_figure(fig, k0_label)
