@@ -475,7 +475,7 @@ def make_figure(toy_name: str) -> Figure:
             axes_left[row].set_ylim(bottom=0)
 
     axes_left[0].set_ylabel(
-        r"$\|\hat{\pi}-\pi\|_{\mathrm{TV}}$",
+        r"$\|\hat{\Pi}-\Pi\|_{\mathrm{TV}}$",
         fontsize=8,
         ha="center",
         va="center",
@@ -566,7 +566,7 @@ def make_figure(toy_name: str) -> Figure:
         bbox_to_anchor=(0, 0.99),
         fontsize=6,
         frameon=False,
-        handlelength=0.8,
+        handlelength=1.0,
         handletextpad=0.5,
     )
     axes_right[0].add_artist(sample_legend)
