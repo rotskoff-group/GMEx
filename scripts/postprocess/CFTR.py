@@ -32,6 +32,7 @@ from utils import (
     apply_plot_style,
     artist_bbox_in_figure,
     matching_paths,
+    plot_curve_band,
     style_axes,
 )
 
@@ -243,37 +244,6 @@ def _plot_condition_bars(
     ax.set_xticklabels(["G551D", "L927P"])
 
 
-def _plot_curve_band(
-    ax: Axes,
-    times: ArrayLike,
-    means: ArrayLike,
-    lower: ArrayLike,
-    upper: ArrayLike,
-    color: str,
-    linestyle: str | None = None,
-) -> None:
-    """Draw mean curve with shaded confidence band.
-
-    Parameters
-    ----------
-    ax : matplotlib.axes.Axes
-        Axes on which to draw curve.
-    times : array_like
-        Time coordinates shared by mean and confidence bounds.
-    means, lower, upper : array_like
-        Mean values and lower and upper confidence bounds.
-    color : str
-        Color shared by curve and confidence band.
-    linestyle : str or None, optional
-        Explicit line style; preserves active default when omitted.
-    """
-    if linestyle is None:
-        ax.plot(times, means, c=color)
-    else:
-        ax.plot(times, means, c=color, linestyle=linestyle)
-    ax.fill_between(times, lower, upper, color=color, alpha=0.25)
-
-
 def _plot_relaxation_panel(
     ax: Axes,
     times: ArrayLike,
@@ -296,7 +266,7 @@ def _plot_relaxation_panel(
     for condition, linestyle in [("", None), ("_10uM_GLPG1837", "-.")]:
         for model, color in [("msm", "C1"), ("gme", "C0")]:
             key = f"{variant}_3mM_ATP{condition}_{model}"
-            _plot_curve_band(
+            plot_curve_band(
                 ax,
                 times,
                 curves[f"{key}_means"],
@@ -642,7 +612,7 @@ def make_figure(
         ("msm", "model_times", "C1"),
         ("gme", "model_times", "C0"),
     ]:
-        _plot_curve_band(
+        plot_curve_band(
             ax_solvent,
             solventx_curves[time_key],
             solventx_curves[f"{model}_means"],
